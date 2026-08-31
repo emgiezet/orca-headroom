@@ -12,7 +12,7 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
   // Whitelist: legitimate same-origin relative paths used by dashboard
   const ALLOWED_PATHS = ['api/stats', 'api/stream', 'app.js', 'app.css'];
   
-  // Extract resource targets from different contexts
+  // Layer 1: Extract resource targets from different contexts (catches direct string literals)
   const extractTargets = {
     // JavaScript: fetch() and EventSource() string arguments
     js: (code) => {
@@ -80,40 +80,79 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
     return violations;
   };
   
-  // Self-check: verify detector catches forbidden patterns (3a, 3b, 3c)
+  // Layer 2: Raw source scan for external URLs (catches template literals, variables, property assignments)
+  // Limitation: URLs assembled at runtime from fragments (e.g., `base + path`) cannot be detected statically.
+  const scanRawUrls = (code, allowDataUrls = false, context = '') => {
+    const violations = [];
+    
+    // Pattern for absolute HTTP(S)/WS(S) URLs: http://, https://, ws://, wss://
+    const absolutePattern = /\b(?:https?|wss?):\/\/[^\s'")<>]+/gi;
+    for (const match of code.matchAll(absolutePattern)) {
+      violations.push(`${context}: raw absolute URL found: ${match[0]}`);
+    }
+    
+    // Pattern for scheme-relative URLs: //host (but not line comments //)
+    // Only match if followed by domain-like character sequence
+    const schemeRelativePattern = /\/\/[a-zA-Z0-9][\w.-]+/g;
+    for (const match of code.matchAll(schemeRelativePattern)) {
+      // Skip if it looks like a comment (preceded by whitespace or start of line, followed by space or end)
+      const pos = code.lastIndexOf(match[0], match.index + match[0].length);
+      const before = code[match.index - 1] || '\n';
+      const after = code[match.index + match[0].length] || '\n';
+      const looksLikeComment = /[\s\n]/.test(before) && /[\s\n/]/.test(after);
+      if (!looksLikeComment) {
+        violations.push(`${context}: raw scheme-relative URL found: ${match[0]}`);
+      }
+    }
+    
+    // Pattern for data: URLs (forbidden in JS/HTML, allowed in CSS)
+    if (!allowDataUrls) {
+      const dataPattern = /\bdata:[^\s'")<>]+/gi;
+      for (const match of code.matchAll(dataPattern)) {
+        violations.push(`${context}: raw data: URL found: ${match[0]}`);
+      }
+    }
+    
+    return violations;
+  };
+  
+  // Self-check: verify both layers catch forbidden patterns
   const testCases = [
-    // 3a: Add https://, wss://, and script src
-    { code: 'fetch("https://example.com/api")', shouldDetect: true, desc: 'https:// URL' },
-    { code: 'new WebSocket("wss://example.com")', shouldDetect: true, desc: 'wss:// URL' },
-    { code: '<script src="https://cdn.example/evil.js"></script>', shouldDetect: true, desc: 'hosted script src' },
-    
-    // Existing coverage
-    { code: 'fetch("//cdn.example/x")', shouldDetect: true, desc: 'scheme-relative URL' },
-    { code: 'fetch("http://127.0.0.1.evil.example/")', shouldDetect: true, desc: 'lookalike host' },
-    { code: 'new WebSocket("ws://example.com")', shouldDetect: true, desc: 'ws:// URL' },
-    
-    // 3b: data: URLs in JS/HTML are forbidden, but test relative path allowlist
-    { code: 'fetch("data:text/plain,evil")', shouldDetect: true, desc: 'data: URL in JS' },
+    // Layer 1 (target extraction): existing coverage from round 3
+    { code: 'fetch("https://example.com/api")', shouldDetect: true, desc: 'https:// URL (direct)' },
+    { code: 'new WebSocket("wss://example.com")', shouldDetect: true, desc: 'wss:// URL (direct)' },
+    { code: '<script src="https://cdn.example/evil.js"></script>', shouldDetect: true, desc: 'hosted script src (direct)' },
+    { code: 'fetch("//cdn.example/x")', shouldDetect: true, desc: 'scheme-relative URL (direct)' },
+    { code: 'fetch("http://127.0.0.1.evil.example/")', shouldDetect: true, desc: 'lookalike host (direct)' },
+    { code: 'new WebSocket("ws://example.com")', shouldDetect: true, desc: 'ws:// URL (direct)' },
+    { code: 'fetch("data:text/plain,evil")', shouldDetect: true, desc: 'data: URL in JS (direct)' },
     { code: 'fetch("api/stats")', shouldDetect: false, desc: 'allowed relative path api/stats' },
     { code: 'fetch("api/other")', shouldDetect: true, desc: 'unlisted relative path api/other' },
-    
-    // 3c: data: URLs in CSS are allowed for inline images
     { css: true, code: 'background: url(data:image/svg+xml,<svg></svg>)', shouldDetect: false, desc: 'data: URL in CSS (allowed)' },
     { code: '<script src="data:text/javascript,alert(1)"></script>', shouldDetect: true, desc: 'data: script src (forbidden)' },
+    
+    // Layer 2 (raw scan): new coverage for round 4
+    { code: 'fetch(`https://example.com`)', shouldDetect: true, desc: 'template literal with https://' },
+    { code: 'const endpoint = "https://example.com"; fetch(endpoint);', shouldDetect: true, desc: 'variable indirection with https://' },
+    { code: 'el.src = "https://example.com/x.js"', shouldDetect: true, desc: 'property assignment with https://' },
   ];
   
   for (const testCase of testCases) {
     let violations;
     if (testCase.css) {
       const targets = extractTargets.css(testCase.code);
-      violations = validateTargets(targets, ALLOWED_PATHS, true, 'CSS');
+      const layer1 = validateTargets(targets, ALLOWED_PATHS, true, 'CSS');
+      const layer2 = scanRawUrls(testCase.code, true, 'CSS');
+      violations = [...layer1, ...layer2];
     } else {
       const jsTargets = extractTargets.js(testCase.code);
       const htmlTargets = extractTargets.html(testCase.code);
-      violations = [
+      const layer1 = [
         ...validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS'),
         ...validateTargets(htmlTargets, ALLOWED_PATHS, false, 'HTML'),
       ];
+      const layer2 = scanRawUrls(testCase.code, false, 'JS/HTML');
+      violations = [...layer1, ...layer2];
     }
     
     if (testCase.shouldDetect) {
@@ -123,20 +162,33 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
     }
   }
   
-  // Check JavaScript targets
+  // Validate actual files with both layers
+  // Layer 1: Target extraction and validation
   const jsTargets = extractTargets.js(JS);
-  const jsViolations = validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS');
-  assert.equal(jsViolations.length, 0, `JavaScript violations: ${jsViolations.join(', ')}`);
+  const jsLayer1Violations = validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS');
   
-  // Check HTML targets
   const htmlTargets = extractTargets.html(HTML);
-  const htmlViolations = validateTargets(htmlTargets, ALLOWED_PATHS, false, 'HTML');
-  assert.equal(htmlViolations.length, 0, `HTML violations: ${htmlViolations.join(', ')}`);
+  const htmlLayer1Violations = validateTargets(htmlTargets, ALLOWED_PATHS, false, 'HTML');
   
-  // Check CSS targets (data: URLs allowed for inline images)
   const cssTargets = extractTargets.css(CSS);
-  const cssViolations = validateTargets(cssTargets, ALLOWED_PATHS, true, 'CSS');
-  assert.equal(cssViolations.length, 0, `CSS violations: ${cssViolations.join(', ')}`);
+  const cssLayer1Violations = validateTargets(cssTargets, ALLOWED_PATHS, true, 'CSS');
+  
+  // Layer 2: Raw URL scanning
+  const jsLayer2Violations = scanRawUrls(JS, false, 'JS');
+  const htmlLayer2Violations = scanRawUrls(HTML, false, 'HTML');
+  const cssLayer2Violations = scanRawUrls(CSS, true, 'CSS');
+  
+  // Combine violations from both layers
+  const allViolations = [
+    ...jsLayer1Violations,
+    ...htmlLayer1Violations,
+    ...cssLayer1Violations,
+    ...jsLayer2Violations,
+    ...htmlLayer2Violations,
+    ...cssLayer2Violations,
+  ];
+  
+  assert.equal(allViolations.length, 0, `External URL violations: ${allViolations.join('; ')}`);
 });
 test('dashboard konsumuje SSE i endpoint statystyk relatywnie', () => {
   assert.match(JS, /EventSource\('api\/stream'\)|EventSource\("api\/stream"\)/);
