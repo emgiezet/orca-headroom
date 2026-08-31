@@ -24,7 +24,7 @@ export function findOrcaResources() {
       if (existsSync(candidate) && validateCandidate(candidate)) return candidate;
     }
   } catch {
-    // brak /tmp do przejrzenia
+    // no /tmp to scan
   }
   const local = join(homedir(), 'Applications', 'orca', 'resources');
   return existsSync(local) && validateCandidate(local) ? local : null;
@@ -35,8 +35,8 @@ export function hostEntryPath(resources) {
 }
 
 /**
- * Forkuje prawdziwy host workera z zainstalowanej Orki, więc kontrakt pęka tutaj,
- * a nie na maszynie użytkownika, gdy Orca zmieni protokół.
+ * Forks the real worker host from the installed Orca, so the contract breaks here,
+ * not on a user's machine, when Orca changes the protocol.
  */
 export async function runHarness({ resources, capabilities, settings = {}, storage = {} } = {}) {
   const entry = hostEntryPath(resources);

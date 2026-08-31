@@ -21,8 +21,8 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
   const establishWatch = () => {
     if (watcher || stopped) return;
     try {
-      // Katalog, nie plik: headroom zapisuje przez tmp+rename, co podmienia inode
-      // i uśmierca watch założony na samym pliku.
+      // Watch the directory, not the file: headroom writes via tmp+rename, which swaps the inode
+      // and kills a watch bound to the file itself.
       watcher = watchFn(dir, (_event, name) => {
         if (!name || String(name).includes(file)) schedule();
       });

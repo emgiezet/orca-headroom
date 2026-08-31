@@ -52,7 +52,7 @@ export function parseLedger(text) {
     try {
       raw = JSON.parse(line);
     } catch {
-      continue; // urwana lub uszkodzona linia — plik jest append-only, czytamy bez locka
+      continue; // truncated or corrupted line — file is append-only, read without a lock
     }
     // Admit a record only when ts, saved, after, and cost_usd are all valid finite numbers
     const ts = toEpochMs(raw?.ts);

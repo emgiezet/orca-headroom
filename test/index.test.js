@@ -52,7 +52,7 @@ function createContext({ settings = {}, storage = {}, env = {} } = {}) {
   };
 }
 
-test('activate rejestruje dokładnie zadeklarowane komendy', async () => {
+test('activate registers exactly the declared commands', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const harness = createContext({ 
@@ -79,7 +79,7 @@ test('activate rejestruje dokładnie zadeklarowane komendy', async () => {
   }
 });
 
-test('dashboard startuje i oddaje snapshot pod tokenem', async () => {
+test('dashboard starts and serves snapshot under token', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   await writeFile(join(dir, 'proxy_savings.json'), JSON.stringify({
@@ -109,7 +109,7 @@ test('dashboard startuje i oddaje snapshot pod tokenem', async () => {
   }
 });
 
-test('komenda savings pokazuje notyfikację z liczbami', async () => {
+test('savings command shows notification with numbers', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const harness = createContext({ 
@@ -122,7 +122,7 @@ test('komenda savings pokazuje notyfikację z liczbami', async () => {
     try {
       await harness.registered.get('headroom.savings')({});
       const notification = harness.calls.filter(([method]) => method === 'notifications.show').at(-1);
-      assert.ok(notification, 'brak notyfikacji');
+      assert.ok(notification, 'notification missing');
       assert.match(notification[1].title, /Headroom/);
     } finally {
       await plugin.deactivate().catch(() => {});
@@ -134,7 +134,7 @@ test('komenda savings pokazuje notyfikację z liczbami', async () => {
   }
 });
 
-test('ścieżki worktree ze zdarzeń trafiają do storage', async () => {
+test('worktree paths from events land in storage', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const harness = createContext({ 
@@ -159,7 +159,7 @@ test('ścieżki worktree ze zdarzeń trafiają do storage', async () => {
   }
 });
 
-test('deactivate zamyka serwer i sprząta plik z URL-em', async () => {
+test('deactivate closes server and removes URL file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const harness = createContext({ 
@@ -187,7 +187,7 @@ test('deactivate zamyka serwer i sprząta plik z URL-em', async () => {
   }
 });
 
-test('retry ścieżka zajmuje ephemeral port i deactivate zamyka retry server', async () => {
+test('retry path takes ephemeral port and deactivate closes retry server', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   
@@ -205,8 +205,8 @@ test('retry ścieżka zajmuje ephemeral port i deactivate zamyka retry server', 
     const plugin = await activate(harness.context);
     try {
       const retryUrl = plugin.dashboardUrl();
-      assert.ok(retryUrl, 'retry server nie wystartował');
-      assert.notEqual(new URL(retryUrl).port, String(blockedPort), 'retry użył zablokowanego portu');
+      assert.ok(retryUrl, 'retry server did not start');
+      assert.notEqual(new URL(retryUrl).port, String(blockedPort), 'retry used blocked port');
       
       // Verify retry server responds
       const response = await fetch(`${retryUrl}api/stats`);
@@ -214,7 +214,7 @@ test('retry ścieżka zajmuje ephemeral port i deactivate zamyka retry server', 
       
       // Deactivate and verify retry server closed
       await plugin.deactivate();
-      await assert.rejects(() => fetch(`${retryUrl}api/stats`), 'retry server nadal odpowiada po deactivate');
+      await assert.rejects(() => fetch(`${retryUrl}api/stats`), 'retry server still responding after deactivate');
     } finally {
       blocker.close();
     }
@@ -225,7 +225,7 @@ test('retry ścieżka zajmuje ephemeral port i deactivate zamyka retry server', 
   }
 });
 
-test('URL-state publication failure nie leakuje first server', async () => {
+test('URL-state publication failure does not leak first server', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   
@@ -253,7 +253,7 @@ test('URL-state publication failure nie leakuje first server', async () => {
     let deactivated = false;
     try {
       const reportedUrl = plugin.dashboardUrl();
-      assert.ok(reportedUrl, 'server nie wystartował mimo błędu publikacji URL');
+      assert.ok(reportedUrl, 'server did not start despite URL publication error');
       
       // Extract token prefix from reported URL to build correct probe URL
       // reportedUrl format: http://127.0.0.1:<port>/d/<token>/
@@ -274,7 +274,7 @@ test('URL-state publication failure nie leakuje first server', async () => {
       await assert.rejects(
         () => fetch(`${firstServerUrl}api/stats`, { signal: AbortSignal.timeout(500) }),
         (error) => error.name === 'AbortError' || error.code === 'ECONNREFUSED' || error.cause?.code === 'ECONNREFUSED',
-        'first server on port ' + preferredPort + ' nadal odpowiada po deactivate - LEAK'
+        'first server on port ' + preferredPort + ' still responding after deactivate - LEAK'
       );
     } finally {
       // Ensure deactivate runs exactly once: if precondition failed, we never reached the explicit call above
@@ -289,7 +289,7 @@ test('URL-state publication failure nie leakuje first server', async () => {
   }
 });
 
-test('worktree storage odrzuca nietypowe wartości', async () => {
+test('worktree storage rejects unusual values', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const harness = createContext({ 
@@ -323,7 +323,7 @@ test('worktree storage odrzuca nietypowe wartości', async () => {
   }
 });
 
-test('worktree storage filtruje non-string wartości i evict oldest-first', async () => {
+test('worktree storage filters non-string values and evicts oldest-first', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   
@@ -521,8 +521,8 @@ test('publication failure is surfaced in headroom.status', async () => {
     
     // When there's no error, lastError line should not appear
     // When there is an error, it should be properly formatted
-    if (notification[1].body.includes('Ostatni błąd:')) {
-      assert.ok(notification[1].body.match(/Ostatni błąd: .+/), 'error line should not be empty if present');
+    if (notification[1].body.includes('Last error:')) {
+      assert.ok(notification[1].body.match(/Last error: .+/), 'error line should not be empty if present');
     }
     
     await plugin.deactivate();

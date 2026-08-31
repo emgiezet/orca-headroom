@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { findOrcaCli, openInOrcaBrowser } from '../src/cli.js';
 
-test('ustawienie ma pierwszeństwo nad PATH i shimem', () => {
+test('setting takes precedence over PATH and shim', () => {
   const found = findOrcaCli({
     settingPath: '/opt/orca',
     env: { PATH: '/usr/bin', XDG_CONFIG_HOME: '/cfg' },
@@ -15,7 +15,7 @@ test('ustawienie ma pierwszeństwo nad PATH i shimem', () => {
   assert.equal(found, '/opt/orca');
 });
 
-test('PATH jest przeszukiwany przed shimem', () => {
+test('PATH is searched before the shim', () => {
   const found = findOrcaCli({
     env: { PATH: ['/a', '/b'].join(':'), XDG_CONFIG_HOME: '/cfg' },
     exists: (path) => path === '/b/orca',
@@ -23,17 +23,17 @@ test('PATH jest przeszukiwany przed shimem', () => {
   assert.equal(found, '/b/orca');
 });
 
-test('shim jest ostatnią deską ratunku', () => {
+test('shim is the last resort', () => {
   const shim = join('/cfg', 'orca', 'linux-orca-cli-shim', 'orca');
   const found = findOrcaCli({ env: { PATH: '/a', XDG_CONFIG_HOME: '/cfg' }, exists: (path) => path === shim });
   assert.equal(found, shim);
 });
 
-test('brak CLI zwraca null, nie wyjątek', () => {
+test('missing CLI returns null, not an exception', () => {
   assert.equal(findOrcaCli({ env: { PATH: '/a' }, exists: () => false }), null);
 });
 
-test('otwarcie dashboardu woła orca browser goto z cwd worktree', async () => {
+test('opening dashboard calls orca browser goto with worktree cwd', async () => {
   const calls = [];
   const spawnFn = (command, args, options) => {
     calls.push({ command, args, options });
@@ -54,7 +54,7 @@ test('otwarcie dashboardu woła orca browser goto z cwd worktree', async () => {
   assert.equal(calls[0].options.cwd, '/tmp/example-worktree');
 });
 
-test('niezerowy kod wyjścia wraca jako błąd z treścią stderr', async () => {
+test('non-zero exit code returns as error with stderr content', async () => {
   const spawnFn = () => {
     const child = new EventEmitter();
     child.stderr = new EventEmitter();

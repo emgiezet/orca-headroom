@@ -22,7 +22,7 @@ async function withServer(run) {
   }
 }
 
-test('serwer słucha tylko na loopbacku i zwraca statystyki pod tokenem', async () => {
+test('server listens only on loopback and returns stats under token', async () => {
   await withServer(async ({ token, port }) => {
     const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stats`);
     assert.equal(response.status, 200);
@@ -31,7 +31,7 @@ test('serwer słucha tylko na loopbacku i zwraca statystyki pod tokenem', async 
   });
 });
 
-test('zły token to 404, tak samo jak ścieżka bez prefiksu', async () => {
+test('wrong token is 404, same as path without prefix', async () => {
   await withServer(async ({ port }) => {
     assert.equal((await fetch(`http://127.0.0.1:${port}/d/deadbeef/api/stats`)).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/stats`)).status, 404);
@@ -39,7 +39,7 @@ test('zły token to 404, tak samo jak ścieżka bez prefiksu', async () => {
   });
 });
 
-test('strona dashboardu jest serwowana z katalogu assetów', async () => {
+test('dashboard page is served from the assets directory', async () => {
   await withServer(async ({ token, port }) => {
     const response = await fetch(`http://127.0.0.1:${port}/d/${token}/`);
     assert.equal(response.status, 200);
@@ -48,13 +48,13 @@ test('strona dashboardu jest serwowana z katalogu assetów', async () => {
   });
 });
 
-test('broadcast dolatuje do klienta SSE', async () => {
+test('broadcast arrives at SSE client', async () => {
   await withServer(async ({ server, token, port }) => {
     const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
     assert.equal(response.headers.get('content-type'), 'text/event-stream');
     const reader = response.body.getReader();
     const first = new TextDecoder().decode((await reader.read()).value);
-    assert.match(first, /^data: /m); // snapshot wysyłany natychmiast po podłączeniu
+    assert.match(first, /^data: /m); // snapshot sent immediately upon connection
 
     server.broadcast({ ...SNAPSHOT, headline: { ...SNAPSHOT.headline, tokensRemoved: 4242 } });
     const next = new TextDecoder().decode((await reader.read()).value);
@@ -63,7 +63,7 @@ test('broadcast dolatuje do klienta SSE', async () => {
   });
 });
 
-test('nadmiarowi klienci SSE są odrzucani z 503', async () => {
+test('excess SSE clients are rejected with 503', async () => {
   await withServer(async ({ server, token, port }) => {
     const readers = [];
     for (let i = 0; i < MAX_SSE_CLIENTS; i += 1) {
@@ -85,7 +85,7 @@ test('nadmiarowi klienci SSE są odrzucani z 503', async () => {
   });
 });
 
-test('host inny niż 127.0.0.1 jest odrzucany', () => {
+test('host other than 127.0.0.1 is rejected', () => {
   const token = createToken();
   assert.throws(
     () => createDashboardServer({ token, dashboardDir: DASHBOARD_DIR, getSnapshot: async () => SNAPSHOT, host: '0.0.0.0' }),
@@ -93,7 +93,7 @@ test('host inny niż 127.0.0.1 jest odrzucany', () => {
   );
 });
 
-test('symlinki poza dashboardDir są odrzucane', async () => {
+test('symlinks outside dashboardDir are rejected', async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'dashboard-'));
   const externalFile = join(tmpDir, 'secret.txt');
   writeFileSync(externalFile, 'secret data', 'utf8');
@@ -114,7 +114,7 @@ test('symlinki poza dashboardDir są odrzucane', async () => {
   }
 });
 
-test('błąd getSnapshot zamyka stream SSE i nie liczy klienta', async () => {
+test('getSnapshot error closes SSE stream and does not count the client', async () => {
   const token = createToken();
   const server = createDashboardServer({
     token,
@@ -131,7 +131,7 @@ test('błąd getSnapshot zamyka stream SSE i nie liczy klienta', async () => {
   }
 });
 
-test('współbieżne żądania SSE nie przekraczają limitu', async () => {
+test('concurrent SSE requests do not exceed the limit', async () => {
   const token = createToken();
   let resolveSnapshot;
   const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
@@ -171,7 +171,7 @@ test('współbieżne żądania SSE nie przekraczają limitu', async () => {
   }
 });
 
-test('żądanie zamknięte przed getSnapshot zwalnia slot', async () => {
+test('request closed before getSnapshot releases the slot', async () => {
   const token = createToken();
   let resolveSnapshot;
   const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
@@ -209,7 +209,7 @@ test('żądanie zamknięte przed getSnapshot zwalnia slot', async () => {
   }
 });
 
-test('broadcast podczas pending snapshot nie psuje strumienia', async () => {
+test('broadcast during pending snapshot does not break the stream', async () => {
   const token = createToken();
   let resolveSnapshot;
   const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
@@ -244,7 +244,7 @@ test('broadcast podczas pending snapshot nie psuje strumienia', async () => {
   }
 });
 
-test('nieserializowalny snapshot zwraca 500 i zwalnia slot', async () => {
+test('unserializable snapshot returns 500 and releases the slot', async () => {
   const token = createToken();
   const circular = { a: 1 };
   circular.self = circular;
@@ -263,7 +263,7 @@ test('nieserializowalny snapshot zwraca 500 i zwalnia slot', async () => {
   }
 });
 
-test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
+test('abort during pending snapshot that rejects does not throw', async () => {
   __test.resetCounters();
   const token = createToken();
   let rejectSnapshot;
@@ -319,7 +319,7 @@ test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
   }
 });
 
-test('close() podczas pending snapshot kończy rezerwację i resolves promptnie', async () => {
+test('close() during pending snapshot ends reservation and resolves promptly', async () => {
   const token = createToken();
   let resolveSnapshot;
   const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
@@ -363,7 +363,7 @@ test('close() podczas pending snapshot kończy rezerwację i resolves promptnie'
   assert.ok(done || value.length === 0, 'client should not receive post-shutdown frame');
 });
 
-test('close() kończy reserved response zamiast czekać', async () => {
+test('close() ends reserved response instead of waiting', async () => {
   const token = createToken();
   let resolveSnapshot;
   const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
@@ -407,7 +407,7 @@ test('close() kończy reserved response zamiast czekać', async () => {
   resolveSnapshot(SNAPSHOT);
 });
 
-test('listen() po close() resetuje stan shutdown i serwer działa normalnie', async () => {
+test('listen() after close() resets shutdown state and server works normally', async () => {
   const token = createToken();
   const server = createDashboardServer({
     token,
@@ -439,7 +439,7 @@ test('listen() po close() resetuje stan shutdown i serwer działa normalnie', as
   await server.close();
 });
 
-test('żądanie podczas closing jest odrzucane bez leaku rezerwacji', async () => {
+test('request during closing is rejected without leaking reservation', async () => {
   const token = createToken();
   let resolveSnapshot1;
   let resolveSnapshot2;

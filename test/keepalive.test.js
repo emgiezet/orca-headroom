@@ -17,16 +17,16 @@ function fakeTimers() {
   };
 }
 
-test('interwał trzyma się poniżej progu reapa hosta', () => {
+test('interval stays below the host reap threshold', () => {
   const { setIntervalFn, clearIntervalFn, timers } = fakeTimers();
   const keepalive = startKeepalive({ hostCall: async () => ({}), seconds: 9999, setIntervalFn, clearIntervalFn });
   assert.equal(keepalive.intervalMs, 240_000);
-  assert.ok(timers[0].ms < 300_000, 'interwał musi być krótszy niż idleReapMs = 300 s');
+    assert.ok(timers[0].ms < 300_000, 'interval must be shorter than idleReapMs = 300 s');
   keepalive.stop();
   assert.equal(timers[0].cleared, true);
 });
 
-test('tik woła settings.get, czyli metodę bez efektów ubocznych', async () => {
+test('tick calls settings.get, a side-effect-free method', async () => {
   const { setIntervalFn, clearIntervalFn, timers } = fakeTimers();
   const calls = [];
   startKeepalive({
@@ -39,7 +39,7 @@ test('tik woła settings.get, czyli metodę bez efektów ubocznych', async () =>
   assert.deepEqual(calls, [['settings.get', {}]]);
 });
 
-test('błąd host calla jest logowany, nie rzucany', async () => {
+test('host call error is logged, not thrown', async () => {
   const { setIntervalFn, clearIntervalFn, timers } = fakeTimers();
   const logs = [];
   startKeepalive({
@@ -55,7 +55,7 @@ test('błąd host calla jest logowany, nie rzucany', async () => {
   assert.match(logs[0], /host gone/);
 });
 
-test('śmieci lub NaN w seconds wracają do domyślnego 120 s w przedziale', () => {
+test('garbage or NaN in seconds returns to the default 120 s within range', () => {
   const { setIntervalFn, clearIntervalFn } = fakeTimers();
   // NaN
   assert.equal(startKeepalive({ hostCall: async () => ({}), seconds: NaN, setIntervalFn, clearIntervalFn }).intervalMs, 120_000);

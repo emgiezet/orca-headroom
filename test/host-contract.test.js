@@ -11,7 +11,7 @@ const MANIFEST = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.m
 const DECLARED = MANIFEST.contributes.commands.map((command) => command.id).sort();
 const GRANTED = MANIFEST.capabilities.map((entry) => entry.kind);
 
-test('worker rejestruje dokładnie zadeklarowane komendy', async (t) => {
+test('worker registers exactly the declared commands', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const harness = await runHarness({ resources, capabilities: GRANTED, settings: { orcaCliPath: '/nonexistent/orca', PATH: '', XDG_CONFIG_HOME: '/nonexistent' } });
@@ -30,7 +30,7 @@ test('worker rejestruje dokładnie zadeklarowane komendy', async (t) => {
   }
 });
 
-test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities (no CLI)', async (t) => {
+test('worker calls no host method outside the declared capabilities (no CLI)', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const harness = await runHarness({ resources, capabilities: GRANTED, settings: { orcaCliPath: '', PATH: '', XDG_CONFIG_HOME: '/nonexistent' } });
@@ -59,7 +59,7 @@ test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities (n
     await harness.shutdown();
   }
 });
-test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities (with CLI)', async (t) => {
+test('worker calls no host method outside the declared capabilities (with CLI)', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   
@@ -124,7 +124,7 @@ exit 0
       
       const allowed = new Set(['settings.get', 'settings.set', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'notifications.show', 'workspace.readContext', 'terminal.sendText', 'events.subscribe']);
       for (const method of harness.hostCalls) {
-        assert.ok(allowed.has(method), `worker wywołał ${method}, którego nie deklarujemy`);
+        assert.ok(allowed.has(method), `worker called ${method}, which we do not declare`);
       }
     } finally {
       await harness.shutdown();
@@ -137,7 +137,7 @@ exit 0
 
 
 
-test('keepalive woła hosta w oknie krótszym niż próg reapa', async (t) => {
+test('keepalive calls the host inside the reap window', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const harness = await runHarness({ resources, capabilities: GRANTED, settings: { keepaliveSeconds: 30, orcaCliPath: '', PATH: '', XDG_CONFIG_HOME: '/nonexistent' } });
@@ -145,13 +145,13 @@ test('keepalive woła hosta w oknie krótszym niż próg reapa', async (t) => {
     const before = harness.hostCalls.filter((method) => method === 'settings.get').length;
     await new Promise((resolve) => setTimeout(resolve, 32_000));
     const after = harness.hostCalls.filter((method) => method === 'settings.get').length;
-    assert.ok(after > before, 'keepalive nie strzelił w 32 s');
+    assert.ok(after > before, 'keepalive did not fire in 32 s');
   } finally {
     await harness.shutdown();
   }
 });
 
-test('harness może uruchomić workera dwukrotnie bez kolizji portów ani plików', async (t) => {
+test('the harness can run the worker twice without port or file collisions', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   

@@ -19,8 +19,8 @@ const MAX_WORKTREE_PATH_LENGTH = 4096;
 const MAX_METRICS_BYTES = 1024; // Well under MAX_STORAGE_BYTES limit
 
 /**
- * Wejście pluginu. Orca importuje ten moduł w forkowanym workerze Node i woła
- * domyślny eksport raz, a potem dostarcza zdarzenia i wywołania komend.
+ * Plugin entry point. Orca imports this module in a forked Node worker and calls
+ * the default export once, then delivers events and command invocations.
  */
 export default async function activate(context) {
   const hostCall = (method, params) => context.host.call(method, params);
@@ -219,8 +219,8 @@ export default async function activate(context) {
     hasShownActivationNotification = true;
     notify({
       type: 'info',
-      title: 'Headroom: brak danych',
-      body: `headroom jeszcze nic nie zapisał w ${settings.headroomDir}. Włącz proxy headrooma lub sprawdź ustawienie headroomDir.`,
+      title: 'Headroom: no data',
+      body: `headroom hasn't written anything to ${settings.headroomDir} yet. Enable headroom's proxy or check the headroomDir setting.`,
     }).catch(() => {});
   }
 
@@ -233,16 +233,16 @@ export default async function activate(context) {
 
   context.commands.register('headroom.dashboard', async () => {
     if (!dashboardUrl) {
-      return notify({ title: 'Headroom: dashboard nie działa', body: lastError ?? 'Serwer dashboardu nie wystartował. Sprawdź Headroom: Status.' });
+      return notify({ title: 'Headroom: dashboard not running', body: lastError ?? 'Dashboard server did not start. Check Headroom: Status.' });
     }
     const cliPath = findOrcaCli({ settingPath: settings.orcaCliPath });
     if (!cliPath) {
-      return notify({ title: 'Headroom: otwórz ręcznie', body: `Nie znalazłem CLI Orki. Wklej w przeglądarce: ${dashboardUrl}` });
+      return notify({ title: 'Headroom: open manually', body: `Orca CLI not found. Paste in your browser: ${dashboardUrl}` });
     }
     const result = await openInOrcaBrowser({ cliPath, url: dashboardUrl, cwd: await pickWorktreeCwd() });
     if (!result.ok) {
       lastError = result.error;
-      return notify({ title: 'Headroom: nie udało się otworzyć dashboardu', body: `${result.error}\n\nURL: ${dashboardUrl}` });
+      return notify({ title: 'Headroom: failed to open dashboard', body: `${result.error}\n\nURL: ${dashboardUrl}` });
     }
     return { ok: true, url: dashboardUrl };
   });

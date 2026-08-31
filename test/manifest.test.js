@@ -27,7 +27,7 @@ function findOrcaResources() {
   return existsSync(local) && validateCandidate(local) ? local : null;
 }
 
-test('manifest deklaruje dokładnie te capabilities, których używamy', () => {
+test('manifest declares exactly the capabilities we use', () => {
   assert.deepEqual(
     MANIFEST.capabilities.map((entry) => entry.kind).sort(),
     ['events:subscribe', 'notifications:show', 'settings:own', 'storage', 'terminal:send', 'workspace:read'],
@@ -43,7 +43,7 @@ test('manifest deklaruje dokładnie te capabilities, których używamy', () => {
   );
 });
 
-test('manifest przechodzi walidację schematem z zainstalowanej Orki', async (t) => {
+test('manifest passes validation by the installed Orca schema', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const schemaPath = join(resources, 'app.asar.unpacked', 'out', 'shared', 'plugins', 'plugin-manifest.js');

@@ -1,10 +1,10 @@
 import { KEEPALIVE_MAX_SECONDS, KEEPALIVE_MIN_SECONDS } from './settings.js';
 
 /**
- * Host reapuje workera, gdy `now - lastActivityAt() > idleReapMs` (300 s), a
- * `lastActivityAt` odświeża się na każdym host callu wychodzącym z workera.
- * Dlatego cykliczny `settings.get` jest jedynym sposobem, by serwer dashboardu
- * przeżył ciszę użytkownika.
+ * The host reaps a worker when `now - lastActivityAt() > idleReapMs` (300 s), and
+ * `lastActivityAt` is refreshed on every outbound host call from the worker.
+ * Therefore a periodic `settings.get` is the only way for the dashboard server
+ * to survive user silence.
  */
 export function startKeepalive({
   hostCall,

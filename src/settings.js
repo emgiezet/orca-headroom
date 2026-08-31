@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const KEEPALIVE_MIN_SECONDS = 30;
-export const KEEPALIVE_MAX_SECONDS = 240; // host reapuje bezczynnego workera po 300 s
+export const KEEPALIVE_MAX_SECONDS = 240; // host reaps an idle worker after 300 s
 
 export const SETTING_DEFAULTS = Object.freeze({
   headroomDir: join(homedir(), '.headroom'),

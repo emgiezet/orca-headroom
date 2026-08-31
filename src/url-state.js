@@ -20,7 +20,7 @@ export async function writeDashboardUrl(url, env = process.env) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const path = dashboardUrlPath(env);
   await writeFile(path, `${url}\n`, { mode: 0o600 });
-  await chmod(path, 0o600); // plik mógł istnieć z luźniejszym trybem
+  await chmod(path, 0o600); // file may have existed with looser permissions
   return path;
 }
 

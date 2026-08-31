@@ -16,7 +16,7 @@ async function waitFor(predicate, timeoutMs = 4000) {
   return false;
 }
 
-test('atomowy zapis przez tmp+rename budzi obserwatora', async () => {
+test('an atomic tmp+rename write wakes the watcher', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   await writeFile(target, '{"schema_version":5}');
@@ -27,8 +27,8 @@ test('atomowy zapis przez tmp+rename budzi obserwatora', async () => {
     // First tmp+rename cycle
     const tmp1 = join(dir, '.tmp-write-1');
     await writeFile(tmp1, '{"schema_version":5,"lifetime":{}}');
-    await rename(tmp1, target); // dokładnie to, co robi savings_tracker.py
-    assert.equal(await waitFor(() => hits >= 1), true, 'pierwszy rename nie obudził obserwatora');
+    await rename(tmp1, target); // exactly what savings_tracker.py does
+    assert.equal(await waitFor(() => hits >= 1), true, 'first rename did not wake the watcher');
     
     // Second tmp+rename cycle - proves directory watch survives inode swap
     // (file-bound watch would be deaf after first rename)
@@ -36,14 +36,14 @@ test('atomowy zapis przez tmp+rename budzi obserwatora', async () => {
     const tmp2 = join(dir, '.tmp-write-2');
     await writeFile(tmp2, '{"schema_version":5,"lifetime":{},"cumulative":{}}');
     await rename(tmp2, target);
-    assert.equal(await waitFor(() => hits >= 1), true, 'drugi rename nie obudził obserwatora - watch nie przetrwał podmiany inode');
+    assert.equal(await waitFor(() => hits >= 1), true, 'second rename did not wake the watcher - watch did not survive inode swap');
   } finally {
     watcher.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('seria poke() jest zdebouncowana do jednego wywołania', async () => {
+test('a series of poke() calls is debounced to a single invocation', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   let hits = 0;
   const watcher = createWatcher({ dir, file: 'proxy_savings.json', debounceMs: 120, pollSeconds: 60, onChange: () => { hits += 1; } });
@@ -57,7 +57,7 @@ test('seria poke() jest zdebouncowana do jednego wywołania', async () => {
     
     // Wait for debounce window + margin, then ensure full quiet window with no duplicates
     await new Promise((resolve) => setTimeout(resolve, 120 + 50));
-    assert.equal(hits, 1, `oczekiwano jednego wywołania, było ${hits}`);
+    assert.equal(hits, 1, `expected one invocation, got ${hits}`);
     
     // Verify quiet window: no additional callbacks after debounce settled
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -67,7 +67,7 @@ test('seria poke() jest zdebouncowana do jednego wywołania', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
-test('stop() ucisza obserwatora na dobre', async () => {
+test('stop() silences the watcher for good', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   let hits = 0;
@@ -82,7 +82,7 @@ test('stop() ucisza obserwatora na dobre', async () => {
   }
 });
 
-test('watcher na nieistniejącym katalogu łapie pojawienie się pliku', async () => {
+test('watcher on a missing directory catches file appearance', async () => {
   const dir = join(tmpdir(), `orca-headroom-missing-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const target = join(dir, 'proxy_savings.json');
   let hits = 0;
@@ -97,14 +97,14 @@ test('watcher na nieistniejącym katalogu łapie pojawienie się pliku', async (
     await writeFile(target, '{"schema_version":5}');
     
     // Poll cycle should detect the file appearance and fire onChange
-    assert.equal(await waitFor(() => hits >= 1, 3000), true, 'pojawienie się pliku nie obudziło obserwatora');
+    assert.equal(await waitFor(() => hits >= 1, 3000), true, 'file appearance did not wake the watcher');
   } finally {
     watcher.stop();
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
-test('plik istniejący przy starcie nie budzi obserwatora, nawet gdy watch fails (defect A)', async () => {
+test('file existing at startup does not wake the watcher, even when watch fails (defect A)', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   await writeFile(target, '{"schema_version":5}');
@@ -135,7 +135,7 @@ test('plik istniejący przy starcie nie budzi obserwatora, nawet gdy watch fails
   }
 });
 
-test('błąd stat inny niż ENOENT nie powoduje spurious onChange (defect B)', async () => {
+test('stat error other than ENOENT does not cause spurious onChange (defect B)', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   await writeFile(target, '{"schema_version":5}');
@@ -183,7 +183,7 @@ test('błąd stat inny niż ENOENT nie powoduje spurious onChange (defect B)', a
   }
 });
 
-test('startup stat EACCES followed by unchanged file nie powoduje spurious onChange', async () => {
+test('startup stat EACCES followed by unchanged file does not cause spurious onChange', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   await writeFile(target, '{"schema_version":5}');

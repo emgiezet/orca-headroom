@@ -7,13 +7,13 @@ import test from 'node:test';
 
 import { dashboardUrlPath, removeDashboardUrl, stateDir, writeDashboardUrl } from '../src/url-state.js';
 
-test('XDG_STATE_HOME jest respektowany, z fallbackiem na ~/.local/state', () => {
+test('XDG_STATE_HOME is respected, with fallback to ~/.local/state', () => {
   assert.equal(stateDir({ XDG_STATE_HOME: '/xdg' }), join('/xdg', 'orca-headroom'));
   assert.equal(stateDir({ XDG_STATE_HOME: '   ' }).endsWith(join('.local', 'state', 'orca-headroom')), true);
   assert.equal(stateDir({}).endsWith(join('.local', 'state', 'orca-headroom')), true);
 });
 
-test('URL zapisywany jest z trybem 0600 i usuwalny idempotentnie', async () => {
+test('URL is written with mode 0600 and removable idempotently', async () => {
   const base = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const env = { XDG_STATE_HOME: base };
   try {
@@ -36,7 +36,7 @@ test('URL zapisywany jest z trybem 0600 i usuwalny idempotentnie', async () => {
     
     // Idempotent removal
     await removeDashboardUrl(env);
-    await removeDashboardUrl(env); // drugi raz nie może rzucić
+    await removeDashboardUrl(env); // second time must not throw
     await assert.rejects(() => stat(path));
   } finally {
     await rm(base, { recursive: true, force: true });
