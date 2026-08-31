@@ -78,12 +78,24 @@ test('podsumowanie bez danych mówi wprost, że danych nie ma', () => {
 });
 
 test('clamp nie pozostawia niepełnych surrogate pairs', () => {
+  // Compute the actual prefix length (status body without error) to avoid brittleness
+  const statusWithoutError = formatStatus({
+    snapshot: SNAPSHOT,
+    url: 'http://localhost:1234',
+    port: 1234,
+    cliPath: '/usr/bin/orca',
+    headroomDir: '~/.headroom',
+    ledgerAhead: false,
+    lastError: '',
+    now: Date.parse('2026-08-31T10:50:00Z'),
+  });
+  // The prefix includes all lines except the error, plus "Ostatni błąd: "
+  const prefixLength = statusWithoutError.body.length + '\n'.length + 'Ostatni błąd: '.length;
+
   // Case 1: astral pair straddles the cut — high surrogate at index 998
-  // The formatStatus prefix (without error) now includes headroomDir, making it longer
-  // New prefix ends with "Ostatni błąd: " and is ~213 chars
-  // We want emoji at index 998, and total length > 1000 to trigger truncation
-  // Need 998 - 213 = 785 padding chars, then emoji (2 chars), then extra content
-  const errorWithAstralAtCut = 'x'.repeat(785) + '🎉' + 'y'.repeat(10);
+  // Want emoji at index 998, and total length > 1000 to trigger truncation
+  // Need (998 - prefixLength) padding chars, then emoji (2 chars), then extra content
+  const errorWithAstralAtCut = 'x'.repeat(998 - prefixLength) + '🎉' + 'y'.repeat(10);
   const { body: body1 } = formatStatus({
     snapshot: SNAPSHOT,
     url: 'http://localhost:1234',
@@ -100,7 +112,7 @@ test('clamp nie pozostawia niepełnych surrogate pairs', () => {
 
   // Case 2: astral pair starts at first excluded code unit (index 999) — should NOT back off
   // Want emoji at 999, plus extra to trigger truncation
-  const errorWithAstralAfterCut = 'x'.repeat(786) + '🎉' + 'y'.repeat(10);
+  const errorWithAstralAfterCut = 'x'.repeat(999 - prefixLength) + '🎉' + 'y'.repeat(10);
   const { body: body2 } = formatStatus({
     snapshot: SNAPSHOT,
     url: 'http://localhost:1234',
