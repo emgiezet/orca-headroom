@@ -47,7 +47,14 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
 
   // Default headroomDir to temp, override XDG_STATE_HOME for hermetic state
   const pluginSettings = { headroomDir: tempHeadroomDir, ...settings };
-  const childEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1', XDG_STATE_HOME: tempStateDir };
+  const childEnv = { 
+    ...process.env, 
+    ELECTRON_RUN_AS_NODE: '1', 
+    XDG_STATE_HOME: tempStateDir,
+  };
+  // Allow test to override PATH and XDG_CONFIG_HOME for deterministic CLI discovery
+  if ('PATH' in settings) childEnv.PATH = settings.PATH;
+  if ('XDG_CONFIG_HOME' in settings) childEnv.XDG_CONFIG_HOME = settings.XDG_CONFIG_HOME;
 
   const child = fork(entry, [], { env: childEnv, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const hostCalls = [];
@@ -73,31 +80,41 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
     await rm(tempStateDir, { recursive: true, force: true });
   };
 
-  const fail = (error) => {
-    if (!readyReject) return; // already ready or failed
-    exited = true;
-    readyReject(error);
-    readyResolve = null;
-    readyReject = null;
+  const fail = async (error) => {
+    // Reject readiness if still pending
+    if (readyReject) {
+      readyReject(error);
+      readyResolve = null;
+      readyReject = null;
+    }
+    // Always reject pending commands and events
     for (const { reject } of pendingCommands.values()) reject(error);
     for (const { reject } of pendingEvents.values()) reject(error);
     pendingCommands.clear();
     pendingEvents.clear();
+    // Kill child if not already exited
+    if (!exited) {
+      exited = true;
+      child.kill('SIGKILL');
+    }
+    // Cleanup temp dirs
+    await cleanup();
   };
 
   const respond = (callId, value) => child.send({ type: 'hostResult', callId, ok: true, value });
 
-  child.on('error', (error) => fail(error));
-  child.on('disconnect', () => fail(new Error('worker disconnected before ready')));
+  child.on('error', (error) => fail(error).catch(() => {}));
+  child.on('disconnect', () => fail(new Error('worker disconnected')).catch(() => {}));
   child.on('exit', (code, signal) => {
+    if (exited) return; // already handled or shutting down
     exited = true;
-    fail(new Error(`worker exited before ready: code=${code} signal=${signal}`));
+    fail(new Error(`worker exited: code=${code} signal=${signal}`)).catch(() => {});
   });
 
   child.on('message', (message) => {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'fatal') {
-      fail(new Error(message.error ?? 'worker fatal'));
+      fail(new Error(message.error ?? 'worker fatal')).catch(() => {});
       return;
     }
     if (message.type === 'ready') {
@@ -150,7 +167,10 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
     grantedCapabilities: capabilities,
   });
 
-  const readyTimer = setTimeout(() => fail(new Error('worker did not become ready within 10s')), 10_000);
+  const readyTimer = setTimeout(() => {
+    const error = new Error('worker did not become ready within 10s');
+    fail(error).catch(() => {}); // async fail, don't await in timeout
+  }, 10_000);
   try {
     await ready;
   } finally {
