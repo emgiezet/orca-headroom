@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pl" data-density="detailed">
+<head>
+<meta charset="utf-8">
+<title>Headroom Savings</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Headroom Savings</h1>
+  <div class="controls">
+    <button id="density" type="button">Compact</button>
+    <span id="freshness" class="muted"></span>
+  </div>
+</header>
+
+<div id="banners" hidden></div>
+
+<section id="headline">
+  <p class="metric" id="tokens">—</p>
+  <p class="sub" id="percent" hidden></p>
+  <p class="sub" id="compression" hidden></p>
+  <p class="sub live" id="live" hidden></p>
+</section>
+
+<section id="session-block" hidden>
+  <h2>Sesja bieżąca</h2>
+  <p id="session" class="sub"></p>
+  <p class="muted">Sesja headrooma resetuje się po 60 minutach bezczynności.</p>
+</section>
+
+<section id="cache-block" class="detailed-only" hidden>
+  <h2>Cache</h2>
+  <p id="cache" class="sub"></p>
+  <p class="muted">To oszczędność z prompt caching providera, nie z kompresji headrooma.</p>
+</section>
+
+<section id="models-block" class="detailed-only" hidden>
+  <h2>Per model</h2>
+  <ul id="models"></ul>
+</section>
+
+<section id="clients-block" class="detailed-only" hidden>
+  <h2>Per klient</h2>
+  <ul id="clients"></ul>
+</section>
+
+<section id="history-block" class="detailed-only" hidden>
+  <h2>Historia</h2>
+  <canvas id="history" width="720" height="120"></canvas>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>
