@@ -5,7 +5,8 @@ const UNITS = [
 ];
 
 export function formatTokens(value) {
-  const n = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const n = value;
   for (const unit of UNITS) {
     if (Math.abs(n) >= unit.limit) return `${(n / unit.limit).toFixed(unit.digits)}${unit.suffix}`;
   }
@@ -21,9 +22,13 @@ export function formatPercent(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return `${value.toFixed(2)}%`;
 }
-
 function clamp(text, max) {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  if (text.length <= max) return text;
+  let cutIndex = max - 1;
+  // Back off if we would split a surrogate pair
+  const charCode = text.charCodeAt(cutIndex);
+  if (charCode >= 0xD800 && charCode <= 0xDBFF) cutIndex--;
+  return `${text.slice(0, cutIndex)}…`;
 }
 
 export function formatSummary(snapshot) {
@@ -33,11 +38,14 @@ export function formatSummary(snapshot) {
       body: clamp('headroom jeszcze nic nie zapisał w tym katalogu. Uruchom proxy headrooma albo sprawdź ustawienie headroomDir.', 1000),
     };
   }
+  const tokensRemoved = formatTokens(snapshot.headline.tokensRemoved);
   const percent = formatPercent(snapshot.headline.percent);
-  const title = clamp(
-    `Headroom: ${formatTokens(snapshot.headline.tokensRemoved)} tokenów usuniętych${percent ? ` · ${percent} wejścia` : ''}`,
-    120,
-  );
+  const title = tokensRemoved
+    ? clamp(
+        `Headroom: ${tokensRemoved} tokenów usuniętych${percent ? ` · ${percent} wejścia` : ''}`,
+        120,
+      )
+    : clamp('Headroom: brak danych o usuniętych tokenach', 120);
   const lines = [];
   const compression = formatUsd(snapshot.compressionUsd);
   if (compression) lines.push(`Oszczędność z kompresji: ${compression}`);
@@ -48,7 +56,9 @@ export function formatSummary(snapshot) {
     );
   }
   if (snapshot.session?.tokensSaved !== null && snapshot.session?.tokensSaved !== undefined) {
-    lines.push(`Sesja od ${snapshot.session.startedAt ?? '—'}: ${formatTokens(snapshot.session.tokensSaved)} tokenów`);
+    const sessionTokens = formatTokens(snapshot.session.tokensSaved);
+    const prefix = snapshot.session.startedAt ? `Sesja od ${snapshot.session.startedAt}` : 'Sesja';
+    lines.push(`${prefix}: ${sessionTokens} tokenów`);
   }
   if (snapshot.headline.liveEvents > 0) {
     lines.push(`Doliczone na żywo z ledgera: ${formatTokens(snapshot.headline.liveTokens)} (${snapshot.headline.liveEvents} zdarzeń)`);
