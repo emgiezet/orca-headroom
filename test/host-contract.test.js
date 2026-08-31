@@ -53,7 +53,7 @@ test('worker calls no host method outside the declared capabilities (no CLI)', a
     
     const allowed = new Set(['settings.get', 'settings.set', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'notifications.show', 'workspace.readContext', 'terminal.sendText', 'events.subscribe']);
     for (const method of harness.hostCalls) {
-      assert.ok(allowed.has(method), `worker wywołał ${method}, którego nie deklarujemy`);
+      assert.ok(allowed.has(method), `worker called ${method}, which we do not declare`);
     }
   } finally {
     await harness.shutdown();
