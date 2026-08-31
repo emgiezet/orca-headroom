@@ -133,7 +133,7 @@ export default async function activate(context) {
   let activeServer = createDashboardServer({
     token,
     dashboardDir: DASHBOARD_DIR,
-    getSnapshot: async () => snapshot ?? (await snapshotReader.read()),
+    getSnapshot: async () => ({ ...(snapshot ?? (await snapshotReader.read())), headroomDir: settings.headroomDir }),
     port: settings.port || (Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0),
   });
 
@@ -154,7 +154,7 @@ export default async function activate(context) {
         const retryServer = createDashboardServer({
           token,
           dashboardDir: DASHBOARD_DIR,
-          getSnapshot: async () => snapshot ?? (await snapshotReader.read()),
+          getSnapshot: async () => ({ ...(snapshot ?? (await snapshotReader.read())), headroomDir: settings.headroomDir }),
           port: 0,
         });
         bound = await retryServer.listen();

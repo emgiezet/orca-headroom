@@ -40,13 +40,16 @@ function setBlock(id, visible) {
 const BANNERS = {
   'schema-mismatch': 'Nierozpoznany schemat danych headrooma — pokazuję tylko pola, które rozumiem.',
   'no-proxy': 'Brak proxy headrooma: dane z 30-dniowego ledgera, bez cache i bez sesji.',
-  'no-data': 'headroom jeszcze nic nie zapisał. Włącz proxy headrooma (ustaw HEADROOM_PROXY_URL w zmiennych środowiskowych) lub sprawdź ustawienie headroomDir pluginu.',
+  'no-data': (headroomDir) => `headroom jeszcze nic nie zapisał w ${headroomDir}. Włącz proxy headrooma (ustaw HEADROOM_PROXY_URL w zmiennych środowiskowych) lub sprawdź ustawienie headroomDir pluginu.`,
   'proxy-unparsable': 'proxy_savings.json nie dał się sparsować — pokazuję ostatni dobry stan.',
 };
 
-function renderBanners(warnings) {
+function renderBanners(warnings, headroomDir) {
   const node = document.getElementById('banners');
-  const messages = warnings.map((code) => BANNERS[code]).filter(Boolean);
+  const messages = warnings.map((code) => {
+    const banner = BANNERS[code];
+    return typeof banner === 'function' ? banner(headroomDir) : banner;
+  }).filter(Boolean);
   node.hidden = messages.length === 0;
   node.textContent = messages.join(' ');
 }
@@ -96,7 +99,7 @@ function renderHistory(points) {
 }
 
 function render(snapshot) {
-  renderBanners(snapshot.warnings ?? []);
+  renderBanners(snapshot.warnings ?? [], snapshot.headroomDir);
   const headlineTokens = tokens(snapshot.headline.tokensRemoved);
   setText('tokens', snapshot.mode === 'missing' ? 'brak danych' : (headlineTokens ? `${headlineTokens} tokenów usuniętych` : null));
   const headlinePercent = percent(snapshot.headline.percent);
@@ -190,7 +193,7 @@ applyDensity(localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'deta
 fetch('api/stats')
   .then((response) => response.json())
   .then(render)
-  .catch(() => renderBanners(['no-data']));
+  .catch(() => renderBanners(['no-data'], '~/.headroom'));
 
 const stream = new EventSource('api/stream');
 stream.addEventListener('message', (event) => {

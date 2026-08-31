@@ -530,3 +530,4 @@ test('publication failure is surfaced in headroom.status', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+

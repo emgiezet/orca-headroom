@@ -183,3 +183,46 @@ test('status wymienia port, URL, CLI i wiek pliku', () => {
   assert.match(body, /\/usr\/bin\/orca/);
   assert.match(body, /schema 5/);
 });
+
+test('F — status shows configured headroom directory', () => {
+  const { body } = formatStatus({
+    snapshot: SNAPSHOT,
+    url: 'http://127.0.0.1:45123/d/abc',
+    port: 45123,
+    cliPath: '/usr/bin/orca',
+    lastError: null,
+    headroomDir: '/custom/headroom/path',
+    ledgerAhead: false,
+    now: Date.parse('2026-08-31T10:50:00Z'),
+  });
+  assert.match(body, /Katalog headrooma: \/custom\/headroom\/path/);
+});
+
+test('F — status shows ledger-ahead state', () => {
+  const { body } = formatStatus({
+    snapshot: SNAPSHOT,
+    url: 'http://127.0.0.1:45123/d/abc',
+    port: 45123,
+    cliPath: '/usr/bin/orca',
+    lastError: null,
+    headroomDir: '~/.headroom',
+    ledgerAhead: true,
+    now: Date.parse('2026-08-31T10:50:00Z'),
+  });
+  assert.match(body, /Ledger wyprzedza proxy/);
+});
+
+test('F — summary without delta', () => {
+  const result = formatSummary(SNAPSHOT, null);
+  assert.ok(result.title);
+  assert.ok(result.body);
+  assert.equal(result.title.includes('+'), false, 'title should not include delta when delta is null');
+});
+
+test('F — summary with positive delta', () => {
+  const result = formatSummary(SNAPSHOT, 150000);
+  assert.ok(result.title);
+  assert.ok(result.body);
+  assert.match(result.title, /\+/, 'title should include + sign for positive delta');
+  assert.match(result.title, /150/, 'title should include delta value');
+});
