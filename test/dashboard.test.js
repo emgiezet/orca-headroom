@@ -30,12 +30,21 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
       return targets;
     },
     
-    // HTML: src and href attributes
+    // HTML: src and href attributes (quoted or unquoted)
     html: (code) => {
       const targets = [];
-      const attrPattern = /(?:src|href)=["']([^"']+)["']/g;
-      for (const match of code.matchAll(attrPattern)) {
+      // Match quoted: src="value" or src='value'
+      const quotedPattern = /(?:src|href)=["']([^"']+)["']/g;
+      for (const match of code.matchAll(quotedPattern)) {
         targets.push(match[1]);
+      }
+      // Match unquoted: src=value or src= value
+      const unquotedPattern = /(?:src|href)=\s*([^\s"'>]+)/g;
+      for (const match of code.matchAll(unquotedPattern)) {
+        // Skip if already captured by quoted pattern (avoid duplicates)
+        if (!match[1].startsWith('"') && !match[1].startsWith("'")) {
+          targets.push(match[1]);
+        }
       }
       return targets;
     },
@@ -82,6 +91,8 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
   
   // Layer 2: Raw source scan for external URLs (catches template literals, variables, property assignments)
   // Limitation: URLs assembled at runtime from fragments (e.g., `base + path`) cannot be detected statically.
+  // The JavaScript comment heuristic (skipping `// comment` patterns) applies only to JS context, not HTML/CSS.
+  // Unquoted HTML attributes are covered by layer 1 extraction (round 5).
   const scanRawUrls = (code, allowDataUrls = false, context = '') => {
     const violations = [];
     
@@ -91,16 +102,19 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
       violations.push(`${context}: raw absolute URL found: ${match[0]}`);
     }
     
-    // Pattern for scheme-relative URLs: //host (but not line comments //)
+    // Pattern for scheme-relative URLs: //host (but not line comments // in JavaScript)
     // Only match if followed by domain-like character sequence
     const schemeRelativePattern = /\/\/[a-zA-Z0-9][\w.-]+/g;
     for (const match of code.matchAll(schemeRelativePattern)) {
-      // Skip if it looks like a comment (preceded by whitespace or start of line, followed by space or end)
-      const pos = code.lastIndexOf(match[0], match.index + match[0].length);
-      const before = code[match.index - 1] || '\n';
-      const after = code[match.index + match[0].length] || '\n';
-      const looksLikeComment = /[\s\n]/.test(before) && /[\s\n/]/.test(after);
-      if (!looksLikeComment) {
+      // Skip if it looks like a JavaScript comment (only in JS context)
+      // Comment heuristic: preceded by whitespace, followed by space or / or end
+      let isComment = false;
+      if (context === 'JS') {
+        const before = code[match.index - 1] || '\n';
+        const after = code[match.index + match[0].length] || '\n';
+        isComment = /[\s\n]/.test(before) && /[\s\n/]/.test(after);
+      }
+      if (!isComment) {
         violations.push(`${context}: raw scheme-relative URL found: ${match[0]}`);
       }
     }
@@ -135,6 +149,11 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
     { code: 'fetch(`https://example.com`)', shouldDetect: true, desc: 'template literal with https://' },
     { code: 'const endpoint = "https://example.com"; fetch(endpoint);', shouldDetect: true, desc: 'variable indirection with https://' },
     { code: 'el.src = "https://example.com/x.js"', shouldDetect: true, desc: 'property assignment with https://' },
+    
+    // Round 5: Unquoted HTML attributes and JS comment heuristic preservation
+    { code: '<script src= //cdn.example/x.js></script>', shouldDetect: true, desc: 'unquoted scheme-relative with space (HTML bypass)' },
+    { code: '<script src=//cdn.example/x.js></script>', shouldDetect: true, desc: 'unquoted scheme-relative no space (HTML bypass)' },
+    { js: true, code: '// see api/stats for the shape', shouldDetect: false, desc: 'genuine JS line comment (heuristic preserved)' },
   ];
   
   for (const testCase of testCases) {
@@ -144,6 +163,11 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
       const layer1 = validateTargets(targets, ALLOWED_PATHS, true, 'CSS');
       const layer2 = scanRawUrls(testCase.code, true, 'CSS');
       violations = [...layer1, ...layer2];
+    } else if (testCase.js) {
+      const jsTargets = extractTargets.js(testCase.code);
+      const layer1 = validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS');
+      const layer2 = scanRawUrls(testCase.code, false, 'JS');
+      violations = [...layer1, ...layer2];
     } else {
       const jsTargets = extractTargets.js(testCase.code);
       const htmlTargets = extractTargets.html(testCase.code);
@@ -151,7 +175,7 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
         ...validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS'),
         ...validateTargets(htmlTargets, ALLOWED_PATHS, false, 'HTML'),
       ];
-      const layer2 = scanRawUrls(testCase.code, false, 'JS/HTML');
+      const layer2 = scanRawUrls(testCase.code, false, 'HTML');
       violations = [...layer1, ...layer2];
     }
     
