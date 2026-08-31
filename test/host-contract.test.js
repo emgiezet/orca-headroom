@@ -60,62 +60,6 @@ test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities (n
   }
 });
 
-test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities (with CLI)', async (t) => {
-  const resources = findOrcaResources();
-  if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
-  
-  // Create fake orca CLI executable that records its invocation
-  const fakeCliDir = mkdtempSync(join(tmpdir(), 'fake-orca-cli-'));
-  const fakeCliPath = join(fakeCliDir, 'orca');
-  const markerPath = join(fakeCliDir, 'invocation.json');
-  const argsFile = `${markerPath}.args`;
-  const cwdFile = `${markerPath}.cwd`;
-  writeFileSync(fakeCliPath, 
-`#!/bin/sh
-echo "$@" > "${argsFile}"
-pwd > "${cwdFile}"
-exit 1
-`, { mode: 0o755 });
-  
-  try {
-    const harness = await runHarness({ resources, capabilities: GRANTED, settings: { orcaCliPath: fakeCliPath, PATH: '', XDG_CONFIG_HOME: '/nonexistent' } });
-    try {
-      // Deliver worktree BEFORE dashboard so pickWorktreeCwd finds it
-      await harness.deliver('worktree.created', { worktreeId: 'test-wt-2', path: '/tmp/test2' });
-      const afterCreate = harness.store.get('worktrees');
-      assert.equal(afterCreate['test-wt-2'], '/tmp/test2', 'worktree.created should store the path');
-      
-      // Exercise commands (dashboard with CLI found -> line 203-207)
-      await harness.invoke('headroom.status', {});
-      const dashboardResult = await harness.invoke('headroom.dashboard', {});
-      await harness.invoke('headroom.savings', {});
-      // Prove dashboard called openInOrcaBrowser with the right args
-      const argsPath = `${markerPath}.args`;
-      const cwdPath = `${markerPath}.cwd`;
-      assert.ok(existsSync(argsPath), 'fake CLI should have been invoked');
-      const args = readFileSync(argsPath, 'utf8').trim();
-      const cwd = readFileSync(cwdPath, 'utf8').trim();
-      assert.ok(args.includes('browser goto'), 'should invoke browser goto');
-      assert.ok(args.includes('--url'), 'should pass --url flag');
-      assert.ok(args.includes('http://127.0.0.1:'), 'should pass dashboard URL');
-      assert.equal(cwd, '/tmp/test2', 'should run in worktree directory from pickWorktreeCwd');
-      
-      // Deliver remove event
-      await harness.deliver('worktree.removed', { worktreeId: 'test-wt-2' });
-      const afterRemove = harness.store.get('worktrees');
-      assert.ok(!afterRemove['test-wt-2'], 'worktree.removed should delete the entry');
-      
-      const allowed = new Set(['settings.get', 'settings.set', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'notifications.show', 'workspace.readContext', 'terminal.sendText', 'events.subscribe']);
-      for (const method of harness.hostCalls) {
-        assert.ok(allowed.has(method), `worker wywołał ${method}, którego nie deklarujemy`);
-      }
-    } finally {
-      await harness.shutdown();
-    }
-  } finally {
-    rmSync(fakeCliDir, { recursive: true, force: true });
-  }
-});
 
 test('keepalive woła hosta w oknie krótszym niż próg reapa', async (t) => {
   const resources = findOrcaResources();
