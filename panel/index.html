@@ -23,7 +23,7 @@
 <select id="terminal" aria-label="Terminal"></select>
 <button id="open" type="button" disabled>Open dashboard</button>
 <button id="print" type="button" disabled>Print savings in terminal</button>
-<p class="status" id="status"></p>
+<p class="status" id="status" role="status" aria-live="polite" aria-atomic="true"></p>
 
 <p>Komenda do wklejenia ręcznie:</p>
 <code id="snippet"></code>
@@ -32,7 +32,7 @@
   <dt>Tokeny usunięte</dt>
   <dd>Kompresja wiadomości plus deferral schematów narzędzi — to, czego headroom nie wysłał do modelu.</dd>
   <dt>Cache</dt>
-  <dd>To prompt caching providera, nie zasługa kompresji.</dd>
+  <dd>Osobna pozycja w dashboardzie. To prompt caching providera, nie zasługa kompresji.</dd>
 </dl>
 
 <script>
@@ -44,6 +44,10 @@ const pending = new Map();
 let nextRequestId = 1;
 
 function call(action, params) {
+  const ALLOWED_ACTIONS = new Set(['workspace.readContext', 'terminal.sendText', 'notifications.show']);
+  if (!ALLOWED_ACTIONS.has(action)) {
+    return Promise.reject(new Error(`Action '${action}' is not panel-callable`));
+  }
   return new Promise((resolve, reject) => {
     const requestId = 'r' + nextRequestId++;
     pending.set(requestId, { resolve, reject });
