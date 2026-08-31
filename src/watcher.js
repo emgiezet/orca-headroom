@@ -2,7 +2,7 @@ import { statSync, watch } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSeconds = 5, watchFn = watch, statFn = stat }) {
+export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSeconds = 5, watchFn = watch, statSyncFn = statSync, statFn = stat }) {
   let stopped = false;
   let debounce = null;
   let lastKey = undefined; // undefined = never polled; null = file missing; string = mtime:size
@@ -39,7 +39,7 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
   // Seed initial file state independently of whether watch succeeds,
   // so polling works correctly even if fs.watch() fails (e.g., inotify limit)
   try {
-    const info = statSync(join(dir, file));
+    const info = statSyncFn(join(dir, file));
     lastKey = `${info.mtimeMs}:${info.size}`;
   } catch (err) {
     // File or directory missing at startup: leave lastKey undefined
@@ -58,20 +58,21 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
     try {
       const info = await statFn(join(dir, file));
       const key = `${info.mtimeMs}:${info.size}`;
+      
       if (lastKey === undefined) {
-        // First successful poll after startup stat failed: file appeared
-        schedule();
+        // Unknown → present: establish baseline without firing
+        // (startup stat failed with non-ENOENT error, or this is first poll)
         lastKey = key;
       } else if (lastKey === null) {
-        // File appeared after being missing: fire
+        // Known-missing → present: file appeared, fire
         schedule();
         lastKey = key;
       } else if (key !== lastKey) {
-        // File changed: mtime or size differs
+        // Known-present, changed: fire
         schedule();
         lastKey = key;
       }
-      // else: file unchanged, lastKey already correct, no action
+      // else: known-present, unchanged, no action
     } catch (err) {
       // Only ENOENT/ENOTDIR mean file is missing; preserve state for other errors
       if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {

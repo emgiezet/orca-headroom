@@ -182,3 +182,39 @@ test('błąd stat inny niż ENOENT nie powoduje spurious onChange (defect B)', a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('startup stat EACCES followed by unchanged file nie powoduje spurious onChange', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
+  const target = join(dir, 'proxy_savings.json');
+  await writeFile(target, '{"schema_version":5}');
+  
+  let hits = 0;
+  const realStatSync = (await import('node:fs')).statSync;
+  
+  // Injectable statSync that fails with EACCES at startup
+  const statSyncFn = (path) => {
+    const err = new Error('EACCES: permission denied');
+    err.code = 'EACCES';
+    throw err;
+  };
+  
+  const watcher = createWatcher({ 
+    dir, 
+    file: 'proxy_savings.json', 
+    debounceMs: 20, 
+    pollSeconds: 1, 
+    onChange: () => { hits += 1; },
+    statSyncFn
+  });
+  
+  try {
+    // Startup statSync failed with EACCES, leaving lastKey = undefined (unknown state)
+    // Wait for first poll to succeed: should establish baseline without firing
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    
+    assert.equal(hits, 0, 'startup EACCES followed by unchanged file fired spurious onChange');
+  } finally {
+    watcher.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
