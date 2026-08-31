@@ -111,3 +111,115 @@ test('share zwraca null zamiast dzielić przez zero', () => {
   assert.equal(share(0, 0), null);
   assert.equal(share(1, 1), 50);
 });
+
+test('decreasing cumulative history is clamped to zero, not negative', () => {
+  const points = [
+    { timestamp: '2026-08-31T08:00:00Z', total_tokens_saved: 100000, compression_savings_usd: 3.0 },
+    { timestamp: '2026-08-31T09:00:00Z', total_tokens_saved: 50000, compression_savings_usd: 1.5 },
+  ];
+  const deltas = differenceHistory(points);
+  assert.equal(deltas.length, 1);
+  assert.equal(deltas[0].tokensRemoved, 0); // Math.max(0, 50000 - 100000)
+});
+
+test('first history point is the baseline and emits no delta', () => {
+  const points = [
+    { timestamp: '2026-08-31T08:00:00Z', total_tokens_saved: 100000, compression_savings_usd: 3.0 },
+  ];
+  const deltas = differenceHistory(points);
+  assert.equal(deltas.length, 0); // first point is baseline, no delta emitted
+});
+
+test('malformed line in middle is skipped, following valid line is parsed', () => {
+  const text = `{"v":1,"ts":"2026-08-31T09:00:00Z","saved":1000,"after":9000,"cost_usd":0.01,"model":"m1","client":"c1"}
+{"v":1,"ts":"2026-08-31T09:30:00Z","malformed
+{"v":1,"ts":"2026-08-31T10:00:00Z","saved":2000,"after":8000,"cost_usd":0.02,"model":"m2","client":"c2"}`;
+  const events = parseLedger(text);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].saved, 1000);
+  assert.equal(events[1].saved, 2000);
+});
+
+test('unparseable ts causes record to be skipped', () => {
+  const text = `{"v":1,"ts":"not-a-date","saved":1000,"after":9000,"cost_usd":0.01,"model":"m1","client":"c1"}
+{"v":1,"ts":"2026-08-31T10:00:00Z","saved":2000,"after":8000,"cost_usd":0.02,"model":"m2","client":"c2"}`;
+  const events = parseLedger(text);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].saved, 2000);
+});
+
+test('missing required numeric field causes record to be skipped', () => {
+  const text = `{"v":1,"ts":"2026-08-31T09:00:00Z","saved":1000,"after":null,"cost_usd":0.01,"model":"m1","client":"c1"}
+{"v":1,"ts":"2026-08-31T10:00:00Z","saved":2000,"after":8000,"cost_usd":0.02,"model":"m2","client":"c2"}`;
+  const events = parseLedger(text);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].saved, 2000);
+});
+
+test('event timestamp equal to cutoff is included in window', () => {
+  const cutoffTime = Date.parse('2026-08-31T09:00:00Z');
+  const events = [
+    { ts: cutoffTime, saved: 1000, after: 9000, costUsd: 0.01, model: 'm1', client: 'c1' },
+    { ts: cutoffTime + 1, saved: 2000, after: 8000, costUsd: 0.02, model: 'm2', client: 'c2' },
+  ];
+  const view = aggregateLedger(events, { now: cutoffTime + 2, windowDays: 1 });
+  assert.equal(view.tokensRemoved, 3000); // both included (>= cutoff)
+});
+
+test('unsorted events passed to mergeSnapshot are handled correctly', () => {
+  const proxy = buildProxyView(PROXY);
+  const unsortedEvents = [
+    { ts: Date.parse('2026-08-31T10:47:08Z'), saved: 7115, after: 126793, costUsd: 0.035575, model: 'claude-opus-5', client: 'claude-code' },
+    { ts: Date.parse('2026-08-31T09:20:00Z'), saved: 2000, after: 38000, costUsd: 0.01, model: 'claude-opus-5', client: 'claude-code' },
+  ];
+  const snapshot = mergeSnapshot({
+    proxy,
+    events: unsortedEvents,
+    now: Date.parse('2026-08-31T10:50:00Z'),
+  });
+  assert.equal(snapshot.headline.liveEvents, 1); // only the 10:47 event is > 09:32:30
+  assert.equal(snapshot.headline.liveTokens, 7115);
+  assert.equal(snapshot.lastActivityMs, Date.parse('2026-08-31T10:47:08Z')); // max, not last
+});
+
+test('missing lifetime.tokens_saved makes headline.tokensRemoved null', () => {
+  const data = { ...PROXY, lifetime: { ...PROXY.lifetime } };
+  delete data.lifetime.tokens_saved;
+  const view = buildProxyView(data);
+  assert.equal(view.tokensRemoved, null); // unknown, not just tool total
+});
+
+test('genuine zero in lifetime.tokens_saved stays zero, not null', () => {
+  const data = { ...PROXY, lifetime: { ...PROXY.lifetime, tokens_saved: 0 } };
+  const view = buildProxyView(data);
+  assert.equal(view.tokensRemoved, 3100116); // 0 + tool total
+});
+
+test('missing mode has null for unknowns, 0 for genuine counts', () => {
+  const snapshot = mergeSnapshot({ proxy: null, events: [], now: 0 });
+  assert.equal(snapshot.mode, 'missing');
+  assert.equal(snapshot.headline.tokensRemoved, null);
+  assert.equal(snapshot.headline.inputTokens, null);
+  assert.equal(snapshot.headline.percent, null);
+  assert.equal(snapshot.headline.liveTokens, 0); // genuine count
+  assert.equal(snapshot.headline.liveEvents, 0); // genuine count
+  assert.equal(snapshot.compressionUsd, null);
+});
+
+test('share validates both operands are finite numbers', () => {
+  assert.equal(share(null, 10), null);
+  assert.equal(share(10, null), null);
+  assert.equal(share(null, null), null);
+  assert.equal(share(5, 5), 50);
+});
+
+test('non-numeric cumulative history points are skipped', () => {
+  const points = [
+    { timestamp: '2026-08-31T08:00:00Z', total_tokens_saved: 100000, compression_savings_usd: 3.0 },
+    { timestamp: '2026-08-31T09:00:00Z', total_tokens_saved: null, compression_savings_usd: null },
+    { timestamp: '2026-08-31T10:00:00Z', total_tokens_saved: 200000, compression_savings_usd: 6.0 },
+  ];
+  const deltas = differenceHistory(points);
+  assert.equal(deltas.length, 1); // only 10:00 delta (from 08:00 baseline, 09:00 skipped)
+  assert.equal(deltas[0].tokensRemoved, 100000); // 200000 - 100000
+});

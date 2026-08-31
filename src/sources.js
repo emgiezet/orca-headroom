@@ -17,6 +17,7 @@ export function toEpochMs(iso) {
 }
 
 export function share(removed, input) {
+  if (num(removed) === null || num(input) === null) return null;
   const total = removed + input;
   return total > 0 ? (removed / total) * 100 : null;
 }
@@ -28,8 +29,9 @@ export function differenceHistory(points) {
   for (const point of points) {
     const ts = toEpochMs(point?.timestamp);
     if (ts === null) continue;
-    const tokens = num(point?.total_tokens_saved) ?? 0;
-    const usd = num(point?.compression_savings_usd) ?? 0;
+    const tokens = num(point?.total_tokens_saved);
+    const usd = num(point?.compression_savings_usd);
+    if (tokens === null || usd === null) continue; // skip non-numeric cumulative values
     if (previous) {
       deltas.push({
         ts,
@@ -52,13 +54,17 @@ export function parseLedger(text) {
     } catch {
       continue; // urwana lub uszkodzona linia — plik jest append-only, czytamy bez locka
     }
+    // Admit a record only when ts, saved, after, and cost_usd are all valid finite numbers
     const ts = toEpochMs(raw?.ts);
-    if (ts === null) continue;
+    const saved = num(raw?.saved);
+    const after = num(raw?.after);
+    const costUsd = num(raw?.cost_usd);
+    if (ts === null || saved === null || after === null || costUsd === null) continue;
     events.push({
       ts,
-      saved: num(raw?.saved) ?? 0,
-      after: num(raw?.after) ?? 0,
-      costUsd: num(raw?.cost_usd) ?? 0,
+      saved,
+      after,
+      costUsd,
       model: typeof raw?.model === 'string' ? raw.model : 'unknown',
       client: typeof raw?.client === 'string' ? raw.client : 'unknown',
     });
@@ -78,12 +84,13 @@ export function buildProxyView(data) {
   let toolTotal = 0;
   const models = [];
   for (const [model, row] of Object.entries(rows)) {
-    const tool = num(row?.tool_tokens_saved) ?? 0;
-    const message = num(row?.tokens_saved) ?? 0;
-    const inputTokens = num(row?.total_input_tokens) ?? 0;
-    toolTotal += tool;
-    const tokensRemoved = message + tool;
-    if (tokensRemoved <= 0) continue;
+    const tool = num(row?.tool_tokens_saved);
+    const message = num(row?.tokens_saved);
+    const inputTokens = num(row?.total_input_tokens);
+    // tokensRemoved is null only when BOTH tool and message are unknown
+    const tokensRemoved = tool === null && message === null ? null : (tool ?? 0) + (message ?? 0);
+    if (tool !== null) toolTotal += tool;
+    if (tokensRemoved === null || tokensRemoved <= 0) continue;
     models.push({
       model,
       tokensRemoved,
@@ -102,8 +109,8 @@ export function buildProxyView(data) {
   return {
     schemaVersion,
     warnings,
-    tokensRemoved: (num(lifetime.tokens_saved) ?? 0) + toolTotal,
-    inputTokens: num(lifetime.total_input_tokens) ?? 0,
+    tokensRemoved: num(lifetime.tokens_saved) === null ? null : num(lifetime.tokens_saved) + toolTotal,
+    inputTokens: num(lifetime.total_input_tokens),
     compressionUsd: num(lifetime.compression_savings_usd),
     cache: {
       savingsUsd: num(lifetime.cache_savings_usd),
@@ -188,7 +195,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
         mode: 'missing',
         schemaVersion: null,
         warnings: ['no-data'],
-        headline: { tokensRemoved: 0, inputTokens: 0, percent: null, liveTokens: 0, liveEvents: 0 },
+        headline: { tokensRemoved: null, inputTokens: null, percent: null, liveTokens: 0, liveEvents: 0 },
         compressionUsd: null,
         cache: null,
         session: null,
@@ -218,7 +225,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
       models: ledger.models,
       clients: ledger.clients,
       history: hourlyHistory(ledger.events),
-      lastActivityMs: ledger.events.at(-1)?.ts ?? null,
+      lastActivityMs: ledger.events.length > 0 ? Math.max(...ledger.events.map((e) => e.ts)) : null,
       fileMtimeMs,
       generatedAt: now,
     };
@@ -248,7 +255,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
     models: proxy.models,
     clients: aggregateClients(events),
     history: proxy.history,
-    lastActivityMs: fresh.at(-1)?.ts ?? proxy.lastActivityMs,
+    lastActivityMs: fresh.length > 0 ? Math.max(...fresh.map((e) => e.ts)) : proxy.lastActivityMs,
     fileMtimeMs,
     generatedAt: now,
   };
