@@ -289,7 +289,10 @@ test('Important 1 — invalid by_model (non-object) yields null headline', () =>
 });
 
 test('Important 1 — missing tool_tokens_saved in one model hides that model', () => {
-  const byModel = { ...PROXY.by_model };
+  // Deep clone by_model to avoid mutating the shared PROXY fixture
+  const byModel = Object.fromEntries(
+    Object.entries(PROXY.by_model).map(([k, v]) => [k, { ...v }])
+  );
   delete byModel['claude-opus-5'].tool_tokens_saved;
   delete byModel['claude-opus-5'].tokens_saved;
   const view = buildProxyView({ ...PROXY, by_model: byModel });
