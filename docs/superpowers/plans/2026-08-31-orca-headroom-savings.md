@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Note:** Code snippets embedded in this plan are reproduced as they were originally written. Test names and Polish text within quoted code blocks reflect the historical state at the time of writing; the actual test files in the repository have since been translated to English.
+> **Note:** Code snippets embedded in this plan reflect the implementation as it landed in the repository. The commit history preserves the original drafting language.
 
 
 **Goal:** Plugin for Orca ADE that shows real headroom savings: dashboard on loopback served by the worker and opened in Orca's built-in browser, plus a static panel-launcher in the sidebar and three commands in the palette.
@@ -43,7 +43,7 @@
 - Consumes: nothing.
 - Produces: `orca-plugin.json` declaring panel `savings`, commands `headroom.dashboard`, `headroom.savings`, `headroom.status`, events `worktree.created`, `worktree.removed` and six capabilities. Path `main: "src/index.js"`, panel `entry: "panel/index.html"`.
 
-- [ ] **Step 1: Write test validating manifest schematem zod z zainstalowanej Orki**
+- [ ] **Step 1: Write test validating manifest schematem zod z installed Orki**
 
 Test locates Orca resources the same way as `orca-wakatime/test/manifest.test.js`: variable `ORCA_RESOURCES`, then typical AppImage paths. When Orca is absent — `t.skip` with reason, never false PASS.
 
@@ -68,7 +68,7 @@ function findOrcaResources() {
   return existsSync(local) ? local : null;
 }
 
-test('manifest deklaruje dokładnie te capabilities, których używamy', () => {
+test('manifest declares exactly the capabilities we use', () => {
   assert.deepEqual(
     MANIFEST.capabilities.map((entry) => entry.kind).sort(),
     ['events:subscribe', 'notifications:show', 'settings:own', 'storage', 'terminal:send', 'workspace:read'],
@@ -84,7 +84,7 @@ test('manifest deklaruje dokładnie te capabilities, których używamy', () => {
   );
 });
 
-test('manifest przechodzi walidację schematem z zainstalowanej Orki', async (t) => {
+test('manifest passes validation by the installed Orca schema', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const schemaPath = join(resources, 'app.asar.unpacked', 'out', 'shared', 'plugins', 'plugin-manifest.js');
@@ -199,20 +199,20 @@ import test from 'node:test';
 
 import { SETTING_DEFAULTS, normalizeSettings } from '../src/settings.js';
 
-test('śmieci wracają do domyślnych', () => {
+test('garbage returns to defaults', () => {
   assert.deepEqual(normalizeSettings(undefined), { ...SETTING_DEFAULTS });
   assert.deepEqual(normalizeSettings(null), { ...SETTING_DEFAULTS });
   assert.deepEqual(normalizeSettings('nonsense'), { ...SETTING_DEFAULTS });
   assert.deepEqual(normalizeSettings({ pollSeconds: 'often' }), { ...SETTING_DEFAULTS });
 });
 
-test('keepalive nigdy nie przekracza progu reapa hosta', () => {
+test('keepalive never exceeds the host reap threshold', () => {
   assert.equal(normalizeSettings({ keepaliveSeconds: 9999 }).keepaliveSeconds, 240);
   assert.equal(normalizeSettings({ keepaliveSeconds: 1 }).keepaliveSeconds, 30);
   assert.equal(normalizeSettings({ keepaliveSeconds: 200 }).keepaliveSeconds, 200);
 });
 
-test('polling i port są zaciskane do sensownych zakresów', () => {
+test('polling and port are clamped to sensible ranges', () => {
   assert.equal(normalizeSettings({ pollSeconds: 0 }).pollSeconds, 1);
   assert.equal(normalizeSettings({ pollSeconds: 3600 }).pollSeconds, 60);
   assert.equal(normalizeSettings({ port: -1 }).port, 0);
@@ -220,7 +220,7 @@ test('polling i port są zaciskane do sensownych zakresów', () => {
   assert.equal(normalizeSettings({ port: 45999 }).port, 45999);
 });
 
-test('ścieżki są przycinane, a puste traktowane jak brak', () => {
+test('paths are trimmed, and empty ones treated as absent', () => {
   assert.equal(normalizeSettings({ orcaCliPath: '  /usr/bin/orca  ' }).orcaCliPath, '/usr/bin/orca');
   assert.equal(normalizeSettings({ orcaCliPath: '   ' }).orcaCliPath, '');
   assert.equal(normalizeSettings({ headroomDir: '~/.headroom-alt' }).headroomDir, '~/.headroom-alt');
@@ -239,7 +239,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const KEEPALIVE_MIN_SECONDS = 30;
-export const KEEPALIVE_MAX_SECONDS = 240; // host reapuje bezczynnego workera po 300 s
+export const KEEPALIVE_MAX_SECONDS = 240; // host reaps idle worker after 300 s
 
 export const SETTING_DEFAULTS = Object.freeze({
   headroomDir: join(homedir(), '.headroom'),
@@ -279,7 +279,7 @@ export function normalizeSettings(raw) {
 - [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/settings.test.js`
-Expected: PASS (4 testy).
+Expected: PASS (4 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -384,7 +384,7 @@ import {
 const PROXY = JSON.parse(readFileSync(new URL('./fixtures/proxy_savings.json', import.meta.url), 'utf8'));
 const LEDGER_TEXT = readFileSync(new URL('./fixtures/savings_events.jsonl', import.meta.url), 'utf8');
 
-test('headline to kompresja wiadomości plus deferral narzędzi', () => {
+test('headline is message compression plus tool deferral', () => {
   const view = buildProxyView(PROXY);
   assert.equal(view.tokensRemoved, 3575592); // 475476 + 3100116
   assert.equal(view.inputTokens, 92071738);
@@ -393,7 +393,7 @@ test('headline to kompresja wiadomości plus deferral narzędzi', () => {
   assert.deepEqual(view.warnings, []);
 });
 
-test('modele bez usuniętych tokenów nie zaśmiecają listy, reszta jest malejąco', () => {
+test('models with zero tokens removed do not clutter the list, rest is descending', () => {
   const view = buildProxyView(PROXY);
   assert.deepEqual(view.models.map((row) => row.model), [
     'claude-opus-5',
@@ -404,20 +404,20 @@ test('modele bez usuniętych tokenów nie zaśmiecają listy, reszta jest malej�
   assert.equal(view.models[0].tokensRemoved, 2847315); // 326243 + 2521072
 });
 
-test('nieobsługiwany schemat daje ostrzeżenie, nie wyjątek', () => {
+test('unsupported schema gives a warning, not an exception', () => {
   const view = buildProxyView({ ...PROXY, schema_version: 6 });
   assert.deepEqual(view.warnings, ['schema-mismatch']);
   assert.equal(view.tokensRemoved, 3575592);
 });
 
-test('brak pola z dolarem ukrywa dolara, nie podstawia lifetime_metrics', () => {
+test('missing dollar field hides the dollar, does not substitute lifetime_metrics', () => {
   const lifetime = { ...PROXY.lifetime };
   delete lifetime.compression_savings_usd;
   const view = buildProxyView({ ...PROXY, lifetime });
   assert.equal(view.compressionUsd, null);
 });
 
-test('historia kumulatywna jest różnicowana, pierwszy punkt jest bazą', () => {
+test('cumulative history is differenced, first point is the baseline', () => {
   const deltas = differenceHistory(PROXY.history);
   assert.equal(deltas.length, 2);
   assert.equal(deltas[0].tokensRemoved, 200000);
@@ -425,7 +425,7 @@ test('historia kumulatywna jest różnicowana, pierwszy punkt jest bazą', () =>
   assert.ok(Math.abs(deltas[0].compressionUsd - 6.5) < 1e-9);
 });
 
-test('urwana ostatnia linia ledgera jest ignorowana', () => {
+test('a truncated final ledger line is ignored', () => {
   const events = parseLedger(LEDGER_TEXT);
   assert.equal(events.length, 2);
   assert.equal(events[1].saved, 7115);
@@ -433,7 +433,7 @@ test('urwana ostatnia linia ledgera jest ignorowana', () => {
   assert.equal(events[1].client, 'claude-code');
 });
 
-test('doliczane są wyłącznie zdarzenia świeższe niż ostatni flush proxy', () => {
+test('only events fresher than the last proxy flush are counted', () => {
   const snapshot = mergeSnapshot({
     proxy: buildProxyView(PROXY),
     events: parseLedger(LEDGER_TEXT),
@@ -448,14 +448,14 @@ test('doliczane są wyłącznie zdarzenia świeższe niż ostatni flush proxy', 
   assert.ok(Math.abs(snapshot.compressionUsd - 15.685261) < 1e-6);
 });
 
-test('cache jest osobnym kubełkiem z hit rate', () => {
+test('cache is a separate bucket with hit rate', () => {
   const snapshot = mergeSnapshot({ proxy: buildProxyView(PROXY), events: [], now: 0 });
   assert.equal(snapshot.cache.savingsUsd, 376.009024);
   assert.equal(snapshot.cache.hitRequests, 492);
   assert.ok(Math.abs(snapshot.cache.hitRate - 75.46) < 0.01);
 });
 
-test('bez proxy wchodzi tryb degradowany z ostrzeżeniem i bez cache', () => {
+test('without proxy enters degraded mode with warning and no cache', () => {
   const snapshot = mergeSnapshot({
     proxy: null,
     events: parseLedger(LEDGER_TEXT),
@@ -468,7 +468,7 @@ test('bez proxy wchodzi tryb degradowany z ostrzeżeniem i bez cache', () => {
   assert.equal(snapshot.headline.tokensRemoved, 9115); // 2000 + 7115
 });
 
-test('zdarzenia starsze niż okno retencji nie wchodzą do trybu degradowanego', () => {
+test('events older than the retention window do not enter degraded mode', () => {
   const view = aggregateLedger(parseLedger(LEDGER_TEXT), {
     now: Date.parse('2026-10-31T00:00:00Z'),
     windowDays: 30,
@@ -477,7 +477,7 @@ test('zdarzenia starsze niż okno retencji nie wchodzą do trybu degradowanego',
   assert.deepEqual(view.models, []);
 });
 
-test('share zwraca null zamiast dzielić przez zero', () => {
+test('share returns null instead of dividing by zero', () => {
   assert.equal(share(0, 0), null);
   assert.equal(share(1, 1), 50);
 });
@@ -543,7 +543,7 @@ export function parseLedger(text) {
     try {
       raw = JSON.parse(line);
     } catch {
-      continue; // urwana lub uszkodzona linia — plik jest append-only, czytamy bez locka
+      continue; // truncated or corrupted line — file is append-only, we read without lock
     }
     const ts = toEpochMs(raw?.ts);
     if (ts === null) continue;
@@ -804,7 +804,7 @@ git commit -m "feat: headroom savings metrics with ledger top-up and schema guar
 - Test: `test/format.test.js`
 
 **Interfaces:**
-- Consumes: `Snapshot` z Taska 3.
+- Consumes: `Snapshot` z of Task 3.
 - Produces: `formatTokens(n) → string`, `formatUsd(n) → string|null`, `formatPercent(n) → string|null`, `formatSummary(snapshot) → { title, body }`, `formatStatus(state) → { title, body }`, where `state = { snapshot, url, port, cliPath, lastError, settings }`. Both results respect host limits: `title` ≤ 120, `body` ≤ 1000 characters.
 
 - [ ] **Step 1: Write failing test**
@@ -822,7 +822,7 @@ const PROXY = JSON.parse(readFileSync(new URL('./fixtures/proxy_savings.json', i
 const LEDGER = parseLedger(readFileSync(new URL('./fixtures/savings_events.jsonl', import.meta.url), 'utf8'));
 const SNAPSHOT = mergeSnapshot({ proxy: buildProxyView(PROXY), events: LEDGER, now: Date.parse('2026-08-31T10:50:00Z') });
 
-test('tokeny skracane są czytelnie', () => {
+test('tokens are formatted readably', () => {
   assert.equal(formatTokens(0), '0');
   assert.equal(formatTokens(999), '999');
   assert.equal(formatTokens(12345), '12.3 K');
@@ -830,31 +830,31 @@ test('tokeny skracane są czytelnie', () => {
   assert.equal(formatTokens(1234567890), '1.23 B');
 });
 
-test('brakujące wartości nie udają zer', () => {
+test('missing values do not pretend to be zero', () => {
   assert.equal(formatUsd(null), null);
   assert.equal(formatPercent(null), null);
   assert.equal(formatUsd(15.649686), '$15.65');
   assert.equal(formatPercent(3.7405), '3.74%');
 });
 
-test('podsumowanie mieści się w limitach notyfikacji i nie miesza cache z kompresją', () => {
+test('summary fits the notification limits and never conflates cache with compression', () => {
   const { title, body } = formatSummary(SNAPSHOT);
   assert.ok(title.length <= 120, `title too long: ${title.length}`);
   assert.ok(body.length <= 1000, `body too long: ${body.length}`);
   assert.match(title, /3\.58 M/);
   assert.match(body, /kompresja/i);
   assert.match(body, /cache/i);
-  assert.ok(!/^Headroom saved you \$376/.test(title), 'cache nie może udawać zasługi kompresji');
+  assert.ok(!/^Headroom saved you \$376/.test(title), 'cache cannot pretend to be compression credit');
 });
 
-test('podsumowanie bez danych mówi wprost, że danych nie ma', () => {
+test('summary with no data states plainly that there is no data', () => {
   const empty = mergeSnapshot({ proxy: null, events: [], now: 0 });
   const { body } = formatSummary(empty);
-  assert.match(body, /nie zapisał/i);
-  assert.ok(!/\b0 tokenów\b/.test(body), 'brak danych to nie zero tokenów');
+  assert.match(body, /has not written/i);
+  assert.ok(!/\b0 tokens\b/.test(body), 'no danych to nie zero tokens');
 });
 
-test('status wymienia port, URL, CLI i wiek pliku', () => {
+test('status lists port, URL, CLI and file age', () => {
   const { body } = formatStatus({
     snapshot: SNAPSHOT,
     url: 'http://127.0.0.1:45123/d/abc',
@@ -908,51 +908,51 @@ function clamp(text, max) {
 export function formatSummary(snapshot) {
   if (snapshot.mode === 'missing') {
     return {
-      title: clamp('Headroom: brak danych', 120),
-      body: clamp('headroom jeszcze nic nie zapisał w tym katalogu. Uruchom proxy headrooma albo sprawdź ustawienie headroomDir.', 1000),
+      title: clamp('Headroom: no danych', 120),
+      body: clamp('headroom has not written anything in this directory. Start the headroom proxy or check the headroomDir setting.', 1000),
       };
   }
   const percent = formatPercent(snapshot.headline.percent);
   const title = clamp(
-    `Headroom: ${formatTokens(snapshot.headline.tokensRemoved)} tokenów usuniętych${percent ? ` · ${percent} wejścia` : ''}`,
+    `Headroom: ${formatTokens(snapshot.headline.tokensRemoved)} tokens removed${percent ? ` · ${percent} of input` : ''}`,
     120,
   );
   const lines = [];
   const compression = formatUsd(snapshot.compressionUsd);
-  if (compression) lines.push(`Oszczędność z kompresji: ${compression}`);
+  if (compression) lines.push(`Compression savings: ${compression}`);
   if (snapshot.cache?.savingsUsd !== null && snapshot.cache?.savingsUsd !== undefined) {
     const hitRate = formatPercent(snapshot.cache.hitRate);
     lines.push(
-      `Cache (prompt caching providera, nie kompresja): ${formatUsd(snapshot.cache.savingsUsd)}${hitRate ? `, hit rate ${hitRate}` : ''}`,
+      `Cache (provider prompt caching, not compression): ${formatUsd(snapshot.cache.savingsUsd)}${hitRate ? `, hit rate ${hitRate}` : ''}`,
     );
   }
   if (snapshot.session?.tokensSaved !== null && snapshot.session?.tokensSaved !== undefined) {
-    lines.push(`Sesja od ${snapshot.session.startedAt ?? '—'}: ${formatTokens(snapshot.session.tokensSaved)} tokenów`);
+    lines.push(`Session since ${snapshot.session.startedAt ?? '—'}: ${formatTokens(snapshot.session.tokensSaved)} tokens`);
   }
   if (snapshot.headline.liveEvents > 0) {
-    lines.push(`Doliczone na żywo z ledgera: ${formatTokens(snapshot.headline.liveTokens)} (${snapshot.headline.liveEvents} zdarzeń)`);
+    lines.push(`Added live from the ledger: ${formatTokens(snapshot.headline.liveTokens)} (${snapshot.headline.liveEvents} events)`);
   }
-  if (snapshot.mode === 'ledger-only') lines.push('Tryb degradowany: brak proxy, brak danych o cache i o sesji.');
-  if (snapshot.warnings.includes('schema-mismatch')) lines.push(`Schemat ${snapshot.schemaVersion ?? '?'} — obsługiwany jest 5.`);
+  if (snapshot.mode === 'ledger-only') lines.push('Degraded mode: no proxy, no cache data, no session data.');
+  if (snapshot.warnings.includes('schema-mismatch')) lines.push(`Schema ${snapshot.schemaVersion ?? '?'} — 5 is supported.`);
   return { title, body: clamp(lines.join('\n'), 1000) };
 }
 
 export function formatStatus({ snapshot, url, port, cliPath, lastError, now = Date.now() }) {
   const lines = [];
   lines.push(`Tryb: ${snapshot.mode}${snapshot.schemaVersion ? ` (schema ${snapshot.schemaVersion})` : ''}`);
-  lines.push(`Dashboard: ${url ?? 'nie działa'}${port ? ` (port ${port})` : ''}`);
-  lines.push(`orca CLI: ${cliPath ?? 'nie znaleziono'}`);
+  lines.push(`Dashboard: ${url ?? 'not running'}${port ? ` (port ${port})` : ''}`);
+  lines.push(`orca CLI: ${cliPath ?? 'not found'}`);
   if (snapshot.fileMtimeMs) {
     const ageMinutes = Math.max(0, Math.round((now - snapshot.fileMtimeMs) / 60_000));
     lines.push(`proxy_savings.json: zapisany ${ageMinutes} min temu`);
   } else {
-    lines.push('proxy_savings.json: brak');
+    lines.push('proxy_savings.json: no');
   }
   if (snapshot.lastActivityMs) {
-    lines.push(`Ostatnia aktywność w danych: ${new Date(snapshot.lastActivityMs).toISOString()}`);
+    lines.push(`Last activity in data: ${new Date(snapshot.lastActivityMs).toISOString()}`);
   }
-  if (snapshot.warnings.length > 0) lines.push(`Ostrzeżenia: ${snapshot.warnings.join(', ')}`);
-  if (lastError) lines.push(`Ostatni błąd: ${lastError}`);
+  if (snapshot.warnings.length > 0) lines.push(`Warnings: ${snapshot.warnings.join(', ')}`);
+  if (lastError) lines.push(`Last error: ${lastError}`);
   return { title: clamp('Headroom: status integracji', 120), body: clamp(lines.join('\n'), 1000) };
 }
 ```
@@ -1002,7 +1002,7 @@ async function waitFor(predicate, timeoutMs = 4000) {
   return false;
 }
 
-test('atomowy zapis przez tmp+rename budzi obserwatora', async () => {
+test('atomic write via tmp+rename wakes the watcher', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   await writeFile(target, '{"schema_version":5}');
@@ -1011,15 +1011,15 @@ test('atomowy zapis przez tmp+rename budzi obserwatora', async () => {
   try {
     const tmp = join(dir, '.tmp-write');
     await writeFile(tmp, '{"schema_version":5,"lifetime":{}}');
-    await rename(tmp, target); // dokładnie to, co robi savings_tracker.py
-    assert.equal(await waitFor(() => hits >= 1), true, 'rename nie obudził obserwatora');
+    await rename(tmp, target); // exactly what savings_tracker.py does
+    assert.equal(await waitFor(() => hits >= 1), true, 'rename did not wake the watcher');
   } finally {
     watcher.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('seria zapisów jest zdebouncowana do jednego wywołania', async () => {
+test('a series of writes is debounced to a single call', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   let hits = 0;
@@ -1029,14 +1029,14 @@ test('seria zapisów jest zdebouncowana do jednego wywołania', async () => {
       await writeFile(target, `{"n":${i}}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 400));
-    assert.equal(hits, 1, `oczekiwano jednego wywołania, było ${hits}`);
+    assert.equal(hits, 1, `expected one call, was ${hits}`);
   } finally {
     watcher.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('stop() ucisza obserwatora na dobre', async () => {
+test('stop() silences the watcher for good', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-'));
   const target = join(dir, 'proxy_savings.json');
   let hits = 0;
@@ -1081,8 +1081,8 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
   };
 
   try {
-    // Katalog, nie plik: headroom zapisuje przez tmp+rename, co podmienia inode
-    // i uśmierca watch założony na samym pliku.
+    // Directory, not file: headroom writes via tmp+rename, which replaces inode
+    // and kills a watch set on the file itself.
     watcher = watch(dir, (_event, name) => {
       if (!name || String(name).includes(file)) schedule();
     });
@@ -1103,7 +1103,7 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
       if (lastKey && key !== lastKey) schedule();
       lastKey = key;
     } catch {
-      // plik jeszcze nie istnieje — nic do zrobienia
+      // file doesn't exist yet — nothing to do
     }
   }, Math.max(1, pollSeconds) * 1000);
   poll.unref?.();
@@ -1124,7 +1124,7 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
 - [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/watcher.test.js`
-Expected: PASS (3 testy).
+Expected: PASS (3 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1157,13 +1157,13 @@ import test from 'node:test';
 
 import { dashboardUrlPath, removeDashboardUrl, stateDir, writeDashboardUrl } from '../src/url-state.js';
 
-test('XDG_STATE_HOME jest respektowany, z fallbackiem na ~/.local/state', () => {
+test('XDG_STATE_HOME is respected, with fallback to ~/.local/state', () => {
   assert.equal(stateDir({ XDG_STATE_HOME: '/xdg' }), join('/xdg', 'orca-headroom'));
   assert.equal(stateDir({ XDG_STATE_HOME: '   ' }).endsWith(join('.local', 'state', 'orca-headroom')), true);
   assert.equal(stateDir({}).endsWith(join('.local', 'state', 'orca-headroom')), true);
 });
 
-test('URL zapisywany jest z trybem 0600 i usuwalny idempotentnie', async () => {
+test('URL is written with mode 0600 and removable idempotently', async () => {
   const base = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
   const env = { XDG_STATE_HOME: base };
   try {
@@ -1172,7 +1172,7 @@ test('URL zapisywany jest z trybem 0600 i usuwalny idempotentnie', async () => {
     assert.equal((await readFile(path, 'utf8')).trim(), 'http://127.0.0.1:45123/d/abc');
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     await removeDashboardUrl(env);
-    await removeDashboardUrl(env); // drugi raz nie może rzucić
+    await removeDashboardUrl(env); // second call must not throw
     await assert.rejects(() => stat(path));
   } finally {
     await rm(base, { recursive: true, force: true });
@@ -1210,7 +1210,7 @@ export async function writeDashboardUrl(url, env = process.env) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const path = dashboardUrlPath(env);
   await writeFile(path, `${url}\n`, { mode: 0o600 });
-  await chmod(path, 0o600); // plik mógł istnieć z luźniejszym trybem
+  await chmod(path, 0o600); // file may have existed with looser mode
   return path;
 }
 
@@ -1222,7 +1222,7 @@ export async function removeDashboardUrl(env = process.env) {
 - [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/url-state.test.js`
-Expected: PASS (2 testy).
+Expected: PASS (2 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1240,7 +1240,7 @@ git commit -m "feat: publish the dashboard URL to the XDG state dir"
 - Test: `test/server.test.js`
 
 **Interfaces:**
-- Consumes: `Snapshot` z Taska 3.
+- Consumes: `Snapshot` z of Task 3.
 - Produces: `createDashboardServer({ token, dashboardDir, getSnapshot, host = '127.0.0.1', port = 0 }) → { listen(): Promise<{ port, url }>, close(): Promise<void>, broadcast(snapshot): void, clientCount(): number, url(): string|null }`, `MAX_SSE_CLIENTS = 8`, `createToken() → string`.
 
 - [ ] **Step 1: Write failing test**
@@ -1269,7 +1269,7 @@ async function withServer(run) {
   }
 }
 
-test('serwer słucha tylko na loopbacku i zwraca statystyki pod tokenem', async () => {
+test('server listens only on loopback and returns stats under token', async () => {
   await withServer(async ({ token, port }) => {
     const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stats`);
     assert.equal(response.status, 200);
@@ -1278,7 +1278,7 @@ test('serwer słucha tylko na loopbacku i zwraca statystyki pod tokenem', async 
   });
 });
 
-test('zły token to 404, tak samo jak ścieżka bez prefiksu', async () => {
+test('bad token is 404, same as path without prefix', async () => {
   await withServer(async ({ port }) => {
     assert.equal((await fetch(`http://127.0.0.1:${port}/d/deadbeef/api/stats`)).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/stats`)).status, 404);
@@ -1286,7 +1286,7 @@ test('zły token to 404, tak samo jak ścieżka bez prefiksu', async () => {
   });
 });
 
-test('strona dashboardu jest serwowana z katalogu assetów', async () => {
+test('dashboard page is served from assets directory', async () => {
   await withServer(async ({ token, port }) => {
     const response = await fetch(`http://127.0.0.1:${port}/d/${token}/`);
     assert.equal(response.status, 200);
@@ -1295,13 +1295,13 @@ test('strona dashboardu jest serwowana z katalogu assetów', async () => {
   });
 });
 
-test('broadcast dolatuje do klienta SSE', async () => {
+test('broadcast reaches the SSE client', async () => {
   await withServer(async ({ server, token, port }) => {
     const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
     assert.equal(response.headers.get('content-type'), 'text/event-stream');
     const reader = response.body.getReader();
     const first = new TextDecoder().decode((await reader.read()).value);
-    assert.match(first, /^data: /m); // snapshot wysyłany natychmiast po podłączeniu
+    assert.match(first, /^data: /m); // snapshot sent immediately upon connection
 
     server.broadcast({ ...SNAPSHOT, headline: { ...SNAPSHOT.headline, tokensRemoved: 4242 } });
     const next = new TextDecoder().decode((await reader.read()).value);
@@ -1310,7 +1310,7 @@ test('broadcast dolatuje do klienta SSE', async () => {
   });
 });
 
-test('nadmiarowi klienci SSE są odrzucani z 503', async () => {
+test('excess SSE clients are rejected with 503', async () => {
   await withServer(async ({ token, port }) => {
     const readers = [];
     for (let i = 0; i < 8; i += 1) {
@@ -1433,7 +1433,7 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
 - [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/server.test.js`
-Expected: PASS (5 tests). Test „strona dashboardu" wymaga `src/dashboard/index.html` z Taska 8 — jeśli wykonujesz zadania w kolejności, ten jeden test na tym etapie pada na 404. Wtedy zaimplementuj Task 8 i uruchom oba pakiety testów razem.
+Expected: PASS (5 tests). Test "dashboard page" requires `src/dashboard/index.html` z of Task 8 — if you execute tasks in order, this one test fails with 404 at this stage. Then implement Task 8 and run both test suites together.
 
 - [ ] **Step 5: Commit**
 
@@ -1453,8 +1453,8 @@ git commit -m "feat: loopback dashboard server with token-gated SSE"
 - Test: `test/dashboard.test.js`
 
 **Interfaces:**
-- Consumes: `/api/stats` i `/api/stream` z Taska 7, kształt `Snapshot` z Taska 3.
-- Produces: statyczne assety serwowane przez workera. `app.js` renderuje headline, paski per model, wiersz cache, wiersz sesji, sparkline z `history[]` i banery ostrzeżeń; tryb `compact`/`detailed` trzyma w `localStorage` pod kluczem `orca-headroom-density`.
+- Consumes: `/api/stats` and `/api/stream` from Task 7, shape `Snapshot` z of Task 3.
+- Produces: static assets served by the worker. `app.js` renders headline, bars per model, cache row, session row, sparkline from `history[]` and warning banners; mode `compact`/`detailed` kept in `localStorage` pod kluczem `orca-headroom-density`.
 
 - [ ] **Step 1: Write failing test**
 
@@ -1467,28 +1467,28 @@ import test from 'node:test';
 const HTML = readFileSync(new URL('../src/dashboard/index.html', import.meta.url), 'utf8');
 const JS = readFileSync(new URL('../src/dashboard/app.js', import.meta.url), 'utf8');
 
-test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
-  assert.equal(/https?:\/\/(?!127\.0\.0\.1)/.test(HTML), false, 'zewnętrzny URL w HTML');
-  assert.equal(/https?:\/\/(?!127\.0\.0\.1)/.test(JS), false, 'zewnętrzny URL w JS');
-  assert.equal(/<script[^>]+src=/.test(HTML.replace('src="app.js"', '')), false, 'zewnętrzny skrypt');
+test('dashboard loads nothing from the network except its own origin', () => {
+  assert.equal(/https?:\/\/(?!127\.0\.0\.1)/.test(HTML), false, 'external URL in HTML');
+  assert.equal(/https?:\/\/(?!127\.0\.0\.1)/.test(JS), false, 'external URL in JS');
+  assert.equal(/<script[^>]+src=/.test(HTML.replace('src="app.js"', '')), false, 'external script');
 });
 
-test('dashboard konsumuje SSE i endpoint statystyk relatywnie', () => {
+test('dashboard consumes SSE and stats endpoint relatively', () => {
   assert.match(JS, /EventSource\('api\/stream'\)|EventSource\("api\/stream"\)/);
   assert.match(JS, /['"]api\/stats['"]/);
 });
 
-test('gęstość jest pamiętana w localStorage', () => {
+test('density is remembered in localStorage', () => {
   assert.match(JS, /orca-headroom-density/);
 });
 
-test('cache jest opisany jako prompt caching providera', () => {
+test('cache is described as provider prompt caching', () => {
   assert.match(HTML + JS, /prompt caching/i);
 });
 
-test('brakujące wartości ukrywają element, nie renderują zera', () => {
+test('missing values hide element, do not render zero', () => {
   assert.match(JS, /hidden/);
-  assert.equal(/\|\|\s*0\b/.test(JS), false, 'fallback na 0 kłamie o brakujących danych');
+  assert.equal(/\|\|\s*0\b/.test(JS), false, 'fallback to 0 lies about missing data');
 });
 ```
 
@@ -1527,15 +1527,15 @@ Expected: FAIL — `ENOENT` na `src/dashboard/index.html`.
 </section>
 
 <section id="session-block" hidden>
-  <h2>Sesja bieżąca</h2>
+  <h2>Current session</h2>
   <p id="session" class="sub"></p>
-  <p class="muted">Sesja headrooma resetuje się po 60 minutach bezczynności.</p>
+  <p class="muted">The headroom session resets after 60 minutes of inactivity.</p>
 </section>
 
 <section id="cache-block" class="detailed-only" hidden>
   <h2>Cache</h2>
   <p id="cache" class="sub"></p>
-  <p class="muted">To oszczędność z prompt caching providera, nie z kompresji headrooma.</p>
+  <p class="muted">This is the provider's prompt caching, not headroom's compression.</p>
 </section>
 
 <section id="models-block" class="detailed-only" hidden>
@@ -1635,10 +1635,10 @@ function setBlock(id, visible) {
 }
 
 const BANNERS = {
-  'schema-mismatch': 'Nierozpoznany schemat danych headrooma — pokazuję tylko pola, które rozumiem.',
-  'no-proxy': 'Brak proxy headrooma: dane z 30-dniowego ledgera, bez cache i bez sesji.',
-  'no-data': 'headroom jeszcze nic nie zapisał.',
-  'proxy-unparsable': 'proxy_savings.json nie dał się sparsować — pokazuję ostatni dobry stan.',
+  'schema-mismatch': 'Unrecognized headroom data schema — showing only fields I understand.',
+  'no-proxy': 'Brak proxy headrooma: data z 30-dniowego ledgera, bez cache i bez sesji.',
+  'no-data': 'headroom has not written anything yet.',
+  'proxy-unparsable': 'proxy_savings.json could not be parsed — showing last good state.',
 };
 
 function renderBanners(warnings) {
@@ -1693,16 +1693,16 @@ function renderHistory(points) {
 
 function render(snapshot) {
   renderBanners(snapshot.warnings ?? []);
-  setText('tokens', snapshot.mode === 'missing' ? 'brak danych' : `${tokens(snapshot.headline.tokensRemoved)} tokenów usuniętych`);
-  setText('percent', percent(snapshot.headline.percent) ? `${percent(snapshot.headline.percent)} wejścia wyciętego` : null);
-  setText('compression', usd(snapshot.compressionUsd) ? `${usd(snapshot.compressionUsd)} oszczędności z kompresji (lifetime.compression_savings_usd)` : null);
-  setText('live', snapshot.headline.liveEvents > 0 ? `+${tokens(snapshot.headline.liveTokens)} doliczone z ledgera na żywo` : null);
+  setText('tokens', snapshot.mode === 'missing' ? 'no danych' : `${tokens(snapshot.headline.tokensRemoved)} tokens removed`);
+  setText('percent', percent(snapshot.headline.percent) ? `${percent(snapshot.headline.percent)} of input removed` : null);
+  setText('compression', usd(snapshot.compressionUsd) ? `${usd(snapshot.compressionUsd)} saved by compression (lifetime.compression_savings_usd)` : null);
+  setText('live', snapshot.headline.liveEvents > 0 ? `+${tokens(snapshot.headline.liveTokens)} added live from the ledger` : null);
 
   const session = snapshot.session;
   setBlock('session-block', Boolean(session && session.tokensSaved !== null));
   if (session && session.tokensSaved !== null) {
-    const parts = [`${tokens(session.tokensSaved)} tokenów`];
-    if (session.requests !== null) parts.push(`${session.requests} requestów`);
+    const parts = [`${tokens(session.tokensSaved)} tokens`];
+    if (session.requests !== null) parts.push(`${session.requests} requests`);
     if (usd(session.compressionUsd)) parts.push(usd(session.compressionUsd));
     if (session.startedAt) parts.push(`od ${new Date(session.startedAt).toLocaleString()}`);
     setText('session', parts.join(' · '));
@@ -1714,7 +1714,7 @@ function render(snapshot) {
   if (hasCache) {
     const parts = [`${usd(cache.savingsUsd)} z prompt caching`];
     if (percent(cache.hitRate)) parts.push(`hit rate ${percent(cache.hitRate)}`);
-    if (tokens(cache.readTokens)) parts.push(`${tokens(cache.readTokens)} tokenów z cache`);
+    if (tokens(cache.readTokens)) parts.push(`${tokens(cache.readTokens)} tokens z cache`);
     setText('cache', parts.join(' · '));
   }
 
@@ -1728,7 +1728,7 @@ function render(snapshot) {
   const clients = (snapshot.clients ?? []).map((row) => ({
     label: row.client,
     value: row.tokensRemoved,
-    detail: [tokens(row.tokensRemoved), `${row.calls} wywołań`].filter(Boolean).join(' · '),
+    detail: [tokens(row.tokensRemoved), `${row.calls} calls`].filter(Boolean).join(' · '),
   }));
   renderRows('clients', 'clients-block', clients, clients.reduce((sum, row) => sum + row.value, 0));
 
@@ -1736,8 +1736,8 @@ function render(snapshot) {
 
   const freshness = document.getElementById('freshness');
   freshness.textContent = snapshot.lastActivityMs
-    ? `dane z ${new Date(snapshot.lastActivityMs).toLocaleTimeString()}`
-    : 'brak znacznika czasu';
+    ? `data z ${new Date(snapshot.lastActivityMs).toLocaleTimeString()}`
+    : 'no znacznika czasu';
 }
 
 const DENSITY_KEY = 'orca-headroom-density';
@@ -1766,12 +1766,12 @@ stream.addEventListener('message', (event) => {
   try {
     render(JSON.parse(event.data));
   } catch {
-    // pojedyncza uszkodzona ramka nie może zabić widoku
+    // single corrupted frame cannot kill the view
   }
 });
 ```
 
-- [ ] **Step 4: Uruchom testy i potwierdź, że przechodzą**
+- [ ] **Step 4: Run tests and confirm they pass**
 
 Run: `node --test test/dashboard.test.js test/server.test.js`
 Expected: PASS (5 + 5 tests).
@@ -1793,7 +1793,7 @@ git commit -m "feat: dashboard assets with density toggle, per-model bars and hi
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `findOrcaCli({ settingPath, env, exists }) → string|null`, `openInOrcaBrowser({ cliPath, url, cwd, spawnFn, timeoutMs }) → Promise<{ ok: boolean, error?: string }>`. Kolejność wykrywania: ustawienie → `PATH` → shim `<XDG_CONFIG_HOME|~/.config>/orca/linux-orca-cli-shim/orca`.
+- Produces: `findOrcaCli({ settingPath, env, exists }) → string|null`, `openInOrcaBrowser({ cliPath, url, cwd, spawnFn, timeoutMs }) → Promise<{ ok: boolean, error?: string }>`. Detection order: ustawienie → `PATH` → shim `<XDG_CONFIG_HOME|~/.config>/orca/linux-orca-cli-shim/orca`.
 
 - [ ] **Step 1: Write failing test**
 
@@ -1806,7 +1806,7 @@ import test from 'node:test';
 
 import { findOrcaCli, openInOrcaBrowser } from '../src/cli.js';
 
-test('ustawienie ma pierwszeństwo nad PATH i shimem', () => {
+test('setting takes precedence over PATH and shim', () => {
   const found = findOrcaCli({
     settingPath: '/opt/orca',
     env: { PATH: '/usr/bin', XDG_CONFIG_HOME: '/cfg' },
@@ -1823,17 +1823,17 @@ test('PATH jest przeszukiwany przed shimem', () => {
   assert.equal(found, '/b/orca');
 });
 
-test('shim jest ostatnią deską ratunku', () => {
+test('shim is the last resort', () => {
   const shim = join('/cfg', 'orca', 'linux-orca-cli-shim', 'orca');
   const found = findOrcaCli({ env: { PATH: '/a', XDG_CONFIG_HOME: '/cfg' }, exists: (path) => path === shim });
   assert.equal(found, shim);
 });
 
-test('brak CLI zwraca null, nie wyjątek', () => {
+test('missing CLI returns null, not an exception', () => {
   assert.equal(findOrcaCli({ env: { PATH: '/a' }, exists: () => false }), null);
 });
 
-test('otwarcie dashboardu woła orca browser goto z cwd worktree', async () => {
+test('opening dashboard calls orca browser goto with cwd worktree', async () => {
   const calls = [];
   const spawnFn = (command, args, options) => {
     calls.push({ command, args, options });
@@ -1854,7 +1854,7 @@ test('otwarcie dashboardu woła orca browser goto z cwd worktree', async () => {
   assert.equal(calls[0].options.cwd, '/tmp/example-worktree');
 });
 
-test('niezerowy kod wyjścia wraca jako błąd z treścią stderr', async () => {
+test('nonzero exit code returns as error with stderr content', async () => {
   const spawnFn = () => {
     const child = new EventEmitter();
     child.stderr = new EventEmitter();
@@ -1990,16 +1990,16 @@ function fakeTimers() {
   };
 }
 
-test('interwał trzyma się poniżej progu reapa hosta', () => {
+test('interval stays below the host reap threshold', () => {
   const { setIntervalFn, clearIntervalFn, timers } = fakeTimers();
   const keepalive = startKeepalive({ hostCall: async () => ({}), seconds: 9999, setIntervalFn, clearIntervalFn });
   assert.equal(keepalive.intervalMs, 240_000);
-  assert.ok(timers[0].ms < 300_000, 'interwał musi być krótszy niż idleReapMs = 300 s');
+  assert.ok(timers[0].ms < 300_000, 'interval must be shorter than idleReapMs = 300 s');
   keepalive.stop();
   assert.equal(timers[0].cleared, true);
 });
 
-test('tik woła settings.get, czyli metodę bez efektów ubocznych', async () => {
+test('tick calls settings.get, i.e. a method without side effects', async () => {
   const { setIntervalFn, clearIntervalFn, timers } = fakeTimers();
   const calls = [];
   startKeepalive({
@@ -2012,7 +2012,7 @@ test('tik woła settings.get, czyli metodę bez efektów ubocznych', async () =>
   assert.deepEqual(calls, [['settings.get', {}]]);
 });
 
-test('błąd host calla jest logowany, nie rzucany', async () => {
+test('host call error is logged, not thrown', async () => {
   const { setIntervalFn, clearIntervalFn, timers } = fakeTimers();
   const logs = [];
   startKeepalive({
@@ -2041,9 +2041,9 @@ import { KEEPALIVE_MAX_SECONDS, KEEPALIVE_MIN_SECONDS } from './settings.js';
 
 /**
  * Host reapuje workera, gdy `now - lastActivityAt() > idleReapMs` (300 s), a
- * `lastActivityAt` odświeża się na każdym host callu wychodzącym z workera.
+ * `lastActivityAt` refreshes on every host call outgoing from the worker.
  * Dlatego cykliczny `settings.get` jest jedynym sposobem, by serwer dashboardu
- * przeżył ciszę użytkownika.
+ * survived user silence.
  */
 export function startKeepalive({
   hostCall,
@@ -2072,7 +2072,7 @@ export function startKeepalive({
 - [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/keepalive.test.js`
-Expected: PASS (3 testy).
+Expected: PASS (3 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -2090,8 +2090,8 @@ git commit -m "feat: keepalive host call so the dashboard survives idle reaping"
 - Test: `test/panel.test.js`
 
 **Interfaces:**
-- Consumes: mostek panelu hosta — `postMessage({ type: 'orca-panel-action', requestId, action, params })`, odpowiedź `{ type: 'orca-panel-action-result', requestId, ok, value | errorCode, error }`.
-- Produces: statyczny HTML panelu. Wywołuje wyłącznie `workspace.readContext` i `terminal.sendText`.
+- Consumes: host panel bridge — `postMessage({ type: 'orca-panel-action', requestId, action, params })`, response `{ type: 'orca-panel-action-result', requestId, ok, value | errorCode, error }`.
+- Produces: statyczny HTML panelu. Calls only `workspace.readContext` i `terminal.sendText`.
 
 - [ ] **Step 1: Write failing test**
 
@@ -2103,9 +2103,9 @@ import test from 'node:test';
 
 const PANEL = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8');
 
-test('panel używa tylko akcji dozwolonych przez mostek', () => {
+test('panel uses only actions allowed by the bridge', () => {
   const actions = [...PANEL.matchAll(/call\('([a-zA-Z.]+)'/g)].map((match) => match[1]);
-  assert.ok(actions.length > 0, 'panel nic nie woła');
+  assert.ok(actions.length > 0, 'panel calls nothing');
   for (const action of actions) {
     assert.ok(
       ['workspace.readContext', 'terminal.sendText', 'notifications.show'].includes(action),
@@ -2114,25 +2114,25 @@ test('panel używa tylko akcji dozwolonych przez mostek', () => {
   }
 });
 
-test('panel nie próbuje sieci ani zewnętrznych zasobów', () => {
+test('panel doesn't try network or external resources', () => {
   assert.equal(/fetch\(|XMLHttpRequest|EventSource|WebSocket/.test(PANEL), false);
   assert.equal(/<(script|link|img)[^>]+(src|href)="https?:/.test(PANEL), false);
 });
 
-test('panel wysyła jednolinijkowiec rozwiązujący URL w chwili uruchomienia', () => {
+test('panel sends one-liner resolving URL at runtime', () => {
   assert.match(PANEL, /XDG_STATE_HOME/);
   assert.match(PANEL, /orca browser goto --url/);
   assert.match(PANEL, /dashboard\.url/);
 });
 
-test('panel obsługuje utratę sesji i pusty zestaw terminali', () => {
+test('panel handles session loss and empty terminal set', () => {
   assert.match(PANEL, /orca-panel-action-result/);
   assert.match(PANEL, /errorCode/);
   assert.match(PANEL, /terminals/);
 });
 
 test('panel nie pollinguje hosta', () => {
-  assert.equal(/setInterval\(/.test(PANEL), false, 'limit mostka to 30 wiadomości / 10 s');
+  assert.equal(/setInterval\(/.test(PANEL), false, 'bridge limit is 30 messages / 10 s');
 });
 ```
 
@@ -2164,21 +2164,21 @@ Expected: FAIL — `ENOENT` na `panel/index.html`.
 </head>
 <body>
 <h1>Headroom Savings</h1>
-<p>Liczby żyją w dashboardzie — panel Orki jest piaskownicą bez dostępu do danych pluginu, więc nie udaje, że je ma.</p>
+<p>Numbers live in the dashboard — Orca's panel is a sandbox without access to plugin data, so it doesn't pretend to have them.</p>
 
 <select id="terminal" aria-label="Terminal"></select>
 <button id="open" type="button" disabled>Open dashboard</button>
 <button id="print" type="button" disabled>Print savings in terminal</button>
 <p class="status" id="status"></p>
 
-<p>Komenda do wklejenia ręcznie:</p>
+<p>Command to paste manually:</p>
 <code id="snippet"></code>
 
 <dl>
-  <dt>Tokeny usunięte</dt>
-  <dd>Kompresja wiadomości plus deferral schematów narzędzi — to, czego headroom nie wysłał do modelu.</dd>
+  <dt>Tokens removed</dt>
+  <dd>Message compression plus tool schema deferral — what headroom didn't send to the model.</dd>
   <dt>Cache</dt>
-  <dd>Osobna pozycja w dashboardzie. To prompt caching providera, nie zasługa kompresji.</dd>
+  <dd>Separate entry in dashboard. This is provider prompt caching, not compression credit.</dd>
 </dl>
 
 <script>
@@ -2219,12 +2219,12 @@ function setStatus(message) {
 
 function fail(error) {
   if (error && error.message === 'session-lost') {
-    setStatus('Sesja panelu wygasła — zamknij i otwórz panel ponownie.');
+    setStatus('Panel session expired — close and reopen the panel.');
     openButton.disabled = true;
     printButton.disabled = true;
     return;
   }
-  setStatus(error && error.message ? error.message : 'Nie udało się wykonać akcji.');
+  setStatus(error && error.message ? error.message : 'Failed to execute action.');
 }
 
 async function loadTerminals() {
@@ -2242,7 +2242,7 @@ async function loadTerminals() {
     openButton.disabled = !usable;
     printButton.disabled = !usable;
     terminalSelect.disabled = !usable;
-    setStatus(usable ? '' : 'Brak otwartego terminala w tym worktree — otwórz terminal i wróć tutaj.');
+    setStatus(usable ? '' : 'No open terminal in this worktree — open a terminal and come back here.');
   } catch (error) {
     fail(error);
   }
@@ -2253,7 +2253,7 @@ async function sendToTerminal(text) {
   if (!terminalId) return setStatus('Wybierz terminal.');
   try {
     const result = await call('terminal.sendText', { terminalId, text, enter: true });
-    setStatus(result && result.accepted ? 'Wysłane do terminala.' : 'Terminal odrzucił komendę.');
+    setStatus(result && result.accepted ? 'Sent to terminal.' : 'Terminal rejected the command.');
   } catch (error) {
     fail(error);
   }
@@ -2333,7 +2333,7 @@ function createContext({ settings = {}, storage = {} } = {}) {
   };
 }
 
-test('activate rejestruje dokładnie zadeklarowane komendy', async () => {
+test('activate registers exactly the declared commands', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const harness = createContext({ settings: { headroomDir: dir } });
   const plugin = await activate(harness.context);
@@ -2366,14 +2366,14 @@ test('dashboard startuje i oddaje snapshot pod tokenem', async () => {
   }
 });
 
-test('komenda savings pokazuje notyfikację z liczbami', async () => {
+test('savings command shows notification with numbers', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const harness = createContext({ settings: { headroomDir: dir } });
   const plugin = await activate(harness.context);
   try {
     await harness.registered.get('headroom.savings')({});
     const notification = harness.calls.filter(([method]) => method === 'notifications.show').at(-1);
-    assert.ok(notification, 'brak notyfikacji');
+    assert.ok(notification, 'no notyfikacji');
     assert.match(notification[1].title, /Headroom/);
   } finally {
     await plugin.deactivate();
@@ -2381,7 +2381,7 @@ test('komenda savings pokazuje notyfikację z liczbami', async () => {
   }
 });
 
-test('ścieżki worktree ze zdarzeń trafiają do storage', async () => {
+test('worktree paths from events go to storage', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const harness = createContext({ settings: { headroomDir: dir } });
   const plugin = await activate(harness.context);
@@ -2396,7 +2396,7 @@ test('ścieżki worktree ze zdarzeń trafiają do storage', async () => {
   }
 });
 
-test('deactivate zamyka serwer i sprząta plik z URL-em', async () => {
+test('deactivate closes server and cleans up the URL file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const harness = createContext({ settings: { headroomDir: dir } });
   const plugin = await activate(harness.context);
@@ -2432,8 +2432,8 @@ const STORAGE_WORKTREES = 'worktrees';
 const STORAGE_LAST_PORT = 'lastPort';
 
 /**
- * Wejście pluginu. Orca importuje ten moduł w forkowanym workerze Node i woła
- * domyślny eksport raz, a potem dostarcza zdarzenia i wywołania komend.
+ * Plugin entry. Orca imports this module in a forked Node worker and calls
+ * the default export once, then delivers events and command invocations.
  */
 export default async function activate(context) {
   const log = (message) => context.log?.(`[headroom] ${message}`);
@@ -2530,16 +2530,16 @@ export default async function activate(context) {
 
   context.commands.register('headroom.dashboard', async () => {
     if (!dashboardUrl) {
-      return notify({ title: 'Headroom: dashboard nie działa', body: lastError ?? 'Serwer dashboardu nie wystartował. Sprawdź Headroom: Status.' });
+      return notify({ title: 'Headroom: dashboard not running', body: lastError ?? 'Dashboard server did not start. Check Headroom: Status.' });
     }
     const cliPath = findOrcaCli({ settingPath: settings.orcaCliPath });
     if (!cliPath) {
-      return notify({ title: 'Headroom: otwórz ręcznie', body: `Nie znalazłem CLI Orki. Wklej w przeglądarce: ${dashboardUrl}` });
+      return notify({ title: 'Headroom: open manually', body: `Could not find Orca CLI. Paste in browser: ${dashboardUrl}` });
     }
     const result = await openInOrcaBrowser({ cliPath, url: dashboardUrl, cwd: await pickWorktreeCwd() });
     if (!result.ok) {
       lastError = result.error;
-      return notify({ title: 'Headroom: nie udało się otworzyć dashboardu', body: `${result.error}\n\nURL: ${dashboardUrl}` });
+      return notify({ title: 'Headroom: failed to open dashboard', body: `${result.error}\n\nURL: ${dashboardUrl}` });
     }
     return { ok: true, url: dashboardUrl };
   });
@@ -2591,7 +2591,7 @@ export default async function activate(context) {
 }
 ```
 
-- [ ] **Step 4: Uruchom cały pakiet testów**
+- [ ] **Step 4: Run the full test suite**
 
 Run: `npm test`
 Expected: PASS — wszystkie pliki testowe zielone.
@@ -2613,7 +2613,7 @@ git commit -m "feat: plugin entry wiring dashboard, commands, events and keepali
 
 **Interfaces:**
 - Consumes: `src/index.js` (Task 12), `orca-plugin.json` (Task 1).
-- Produces: `tools/harness.mjs` forkujący `plugin-host-entry.js` z **zainstalowanej** Orki i mówiący jej protokołem (`init`, `invokeCommand`, `deliverEvent`, `hostCall`/`hostResult`, `shutdown`). Eksport `runHarness({ resources, capabilities }) → Promise<{ commands, hostCalls, invoke, deliver, shutdown }>`.
+- Produces: `tools/harness.mjs` forking `plugin-host-entry.js` z **installed** Orki i speaking its protocol (`init`, `invokeCommand`, `deliverEvent`, `hostCall`/`hostResult`, `shutdown`). Export `runHarness({ resources, capabilities }) → Promise<{ commands, hostCalls, invoke, deliver, shutdown }>`.
 
 - [ ] **Step 1: Write failing test kontraktowy**
 
@@ -2629,7 +2629,7 @@ const MANIFEST = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.m
 const DECLARED = MANIFEST.contributes.commands.map((command) => command.id).sort();
 const GRANTED = MANIFEST.capabilities.map((entry) => entry.kind);
 
-test('worker rejestruje dokładnie zadeklarowane komendy', async (t) => {
+test('worker registers exactly the declared commands', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const harness = await runHarness({ resources, capabilities: GRANTED });
@@ -2640,7 +2640,7 @@ test('worker rejestruje dokładnie zadeklarowane komendy', async (t) => {
   }
 });
 
-test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities', async (t) => {
+test('worker doesn't call any host method outside declared capabilities', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const harness = await runHarness({ resources, capabilities: GRANTED });
@@ -2648,14 +2648,14 @@ test('worker nie woła żadnej metody hosta poza zadeklarowanymi capabilities', 
     await harness.invoke('headroom.status', {});
     const allowed = new Set(['settings.get', 'settings.set', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'notifications.show', 'workspace.readContext', 'terminal.sendText', 'events.subscribe']);
     for (const method of harness.hostCalls) {
-      assert.ok(allowed.has(method), `worker wywołał ${method}, którego nie deklarujemy`);
+      assert.ok(allowed.has(method), `worker called ${method}, which we don't declare`);
     }
   } finally {
     await harness.shutdown();
   }
 });
 
-test('keepalive woła hosta w oknie krótszym niż próg reapa', async (t) => {
+test('keepalive calls host in window shorter than reap threshold', async (t) => {
   const resources = findOrcaResources();
   if (!resources) return t.skip('Orca resources not found; set ORCA_RESOURCES');
   const harness = await runHarness({ resources, capabilities: GRANTED, settings: { keepaliveSeconds: 30 } });
@@ -2663,7 +2663,7 @@ test('keepalive woła hosta w oknie krótszym niż próg reapa', async (t) => {
     const before = harness.hostCalls.filter((method) => method === 'settings.get').length;
     await new Promise((resolve) => setTimeout(resolve, 32_000));
     const after = harness.hostCalls.filter((method) => method === 'settings.get').length;
-    assert.ok(after > before, 'keepalive nie strzelił w 32 s');
+    assert.ok(after > before, 'keepalive did not fire in 32 s');
   } finally {
     await harness.shutdown();
   }
@@ -2695,7 +2695,7 @@ export function findOrcaResources() {
       if (existsSync(candidate)) return candidate;
     }
   } catch {
-    // brak /tmp do przejrzenia
+    // no /tmp do przejrzenia
   }
   const local = join(homedir(), 'Applications', 'orca', 'resources');
   return existsSync(local) ? local : null;
@@ -2706,8 +2706,8 @@ export function hostEntryPath(resources) {
 }
 
 /**
- * Forkuje prawdziwy host workera z zainstalowanej Orki, więc kontrakt pęka tutaj,
- * a nie na maszynie użytkownika, gdy Orca zmieni protokół.
+ * Forks real worker host from installed Orca, so the contract breaks here,
+ * not on the user's machine when Orca changes the protocol.
  */
 export async function runHarness({ resources, capabilities, settings = {}, storage = {} } = {}) {
   const entry = hostEntryPath(resources);
@@ -2808,13 +2808,13 @@ if (process.argv[1] && process.argv[1].endsWith('harness.mjs')) {
 }
 ```
 
-- [ ] **Step 4: Uruchom testy i harness ręcznie**
+- [ ] **Step 4: Run tests and harness manually**
 
 Run: `node --test test/host-contract.test.js`
-Expected: PASS albo `skipped` z powodem, jeśli Orki nie ma na maszynie.
+Expected: PASS albo `skipped` with reason, if Orca is not on the machine.
 
 Run: `node tools/harness.mjs`
-Expected: wypisane trzy zarejestrowane commands, wynik `headroom.status` i lista host calli zawierająca `settings.get`, `storage.get`, `notifications.show`.
+Expected: printed three registered commands, result `headroom.status` and list of host calls containing `settings.get`, `storage.get`, `notifications.show`.
 
 - [ ] **Step 5: Commit**
 
@@ -2829,30 +2829,30 @@ git commit -m "test: host contract against the real Orca plugin worker host"
 
 **Files:**
 - Create: `README.md`
-- Modify: `docs/superpowers/plans/2026-08-31-orca-headroom-savings.md` (odhaczenie kroków)
+- Modify: `docs/superpowers/plans/2026-08-31-orca-headroom-savings.md` (unchecking steps)
 
 **Interfaces:**
-- Consumes: wszystko powyżej.
-- Produces: README opisujący instalację, sześć capabilities wiersz po wierszu, keepalive, ograniczenia panelu i definicje metryk.
+- Consumes: everything above.
+- Produces: README describing installation, six capabilities line by line, keepalive, panel limitations and metric definitions.
 
 - [ ] **Step 1: Write README**
 
-README musi zawierać, bez owijania:
+README must contain, without wrapping:
 
-- co plugin pokazuje i skąd bierze liczby: `lifetime.tokens_saved` + Σ`by_model[*].tool_tokens_saved`, doliczanie z ledgera, `lifetime.compression_savings_usd`, `lifetime.cache_savings_usd`
-- tabelę „capability → dlaczego jest potrzebna" dla wszystkich sześciu
-- akapit o tym, że worker jest zaufanym kodem Node **nasłuchującym na sockecie** `127.0.0.1`, bo API v0 nie ma `net:listen` ani `process:exec`, którymi dałoby się to zawęzić
+- what the plugin shows and where it gets numbers from: `lifetime.tokens_saved` + Σ`by_model[*].tool_tokens_saved`, addition from ledger, `lifetime.compression_savings_usd`, `lifetime.cache_savings_usd`
+- table „capability → why it's needed" for all six
+- paragraph that worker is trusted Node code **listening on socket** `127.0.0.1`, because API v0 has no `net:listen` ani `process:exec`, with which this could be narrowed
 - akapit o keepalive: `settings.get` co 120 s, bo host reapuje bezczynnego workera po 300 s
-- sekcję „Known limits of host API v1": brak `statusBar`, panel bez kanału do workera, `workspace.readContext` bez ścieżki, commands bez kontekstu worktree
-- zdanie, że plugin nigdy nie pisze do `~/.headroom`, oraz zastrzeżenie, że `headroom savings` uruchomione z przycisku panelu jest ścieżką odczytu headrooma, która może skompaktować jego własny ledger
-- instrukcję instalacji z lokalnej ścieżki i informację, że w Orce trzeba włączyć system pluginów (`pluginSystemEnabled`)
+- section „Known limits of host API v1": no `statusBar`, panel without channel to worker, `workspace.readContext` without path, commands without worktree context
+- sentence that plugin never writes to `~/.headroom`, and caveat that `headroom savings` run from panel button is headroom's read path, which may compact its own ledger
+- installation instructions from local path and information that Orca needs plugin system enabled (`pluginSystemEnabled`)
 
-- [ ] **Step 2: Uruchom pełny pakiet testów**
+- [ ] **Step 2: Run the full test suite**
 
 Run: `npm test`
-Expected: PASS wszędzie; testy zależne od Orki albo PASS, albo `skipped` z powodem.
+Expected: PASS everywhere; tests dependent on Orca either PASS or `skipped` with reason.
 
-- [ ] **Step 3: Weryfikacja dashboardu na żywo**
+- [ ] **Step 3: Live dashboard verification**
 
 ```bash
 node -e "import('./src/index.js').then(async ({ default: activate }) => {
@@ -2874,15 +2874,15 @@ node -e "import('./src/index.js').then(async ({ default: activate }) => {
 })"
 ```
 
-Otwórz wypisany URL w przeglądarce i potwierdź wzrokowo: headline z tokenami, `%` wejścia, paski per model, wiersz cache podpisany jako prompt caching, przełącznik Compact/Detailed przeżywający reload, sparkline. Zrób zrzut ekranu. Potem sprawdź, że zapis do `~/.headroom/proxy_savings.json` (naturalny, przez pracę agenta) aktualizuje widok bez przeładowania strony.
+Open the printed URL in browser and visually confirm: headline z tokenami, `%` of input, paski per model, cache row labeled as prompt caching, Compact/Detailed toggle surviving reload, sparkline. Take screenshot. Then check that writing to `~/.headroom/proxy_savings.json` (natural, through agent work) updates view without page reload.
 
 - [ ] **Step 4: Weryfikacja w Orce**
 
-1. Orca → Settings → Plugins → włącz system pluginów, zainstaluj z lokalnej ścieżki `<path-to-this-checkout>`.
-2. Zatwierdź zgodę i sprawdź, że lista capabilities pokazuje dokładnie sześć pozycji.
-3. Otwórz panel „Headroom Savings" w sidebarze, wybierz terminal, kliknij „Open dashboard" — dashboard musi otworzyć się we wbudowanej przeglądarce.
-4. Z palety uruchom `Headroom: Show savings summary` i `Headroom: Show integration status` — obie notyfikacje muszą pokazać realne liczby.
-5. Zostaw Orkę bezczynną 10 minut i odśwież kartę dashboardu — musi żyć (dowód na keepalive).
+1. Orca → Settings → Plugins → enable plugin system, install from local path `<path-to-this-checkout>`.
+2. Accept consent and verify that the capabilities list shows exactly six items.
+3. Open panel „Headroom Savings" in sidebar, select terminal, click „Open dashboard" — dashboard must open in the built-in browser.
+4. From palette run `Headroom: Show savings summary` i `Headroom: Show integration status` — both notifications must show real numbers.
+5. Leave Orca idle for 10 minutes and refresh the dashboard tab — it must be alive (proof of keepalive).
 
 - [ ] **Step 5: Commit**
 
@@ -2900,26 +2900,26 @@ git commit -m "docs: README with capability rationale and host API limits"
 | Sekcja spec-u | Zadanie |
 | --- | --- |
 | §3 ograniczenia platformy (panel, hash, reap, dev watcher, CLI) | Task 1 (manifest), 10 (keepalive), 11 (panel), 13 (kontrakt) |
-| §4 dane i definicje metryk | Task 3 |
-| §4.4 doliczanie z ledgera | Task 3, test „doliczane są wyłącznie events świeższe…" |
-| §4.6 rozjazd dwóch pól z dolarem | Task 3, test „brak pola z dolarem ukrywa dolara" |
+| §4 data i definicje metryk | Task 3 |
+| §4.4 addition from ledger | Task 3, test "only events fresher than the last proxy flush are counted" |
+| §4.6 mismatch of two dollar fields | Task 3, test „no pola z dolarem ukrywa dolara" |
 | §5.1 watch katalogu | Task 5 |
 | §5.2 serwer, token, port | Task 7 |
 | §5.3 otwieranie dashboardu | Task 9 (CLI), Task 11 (panel), Task 12 (komenda) |
-| §5.4 moduły | Task 2–12, 1:1 z tabelą plików |
+| §5.4 modules | Task 2–12, 1:1 with files table |
 | §5.5 manifest | Task 1 |
 | §5.6 ustawienia | Task 2 |
-| §6 treść dashboardu | Task 8 |
+| §6 dashboard content | Task 8 |
 | §7 panel | Task 11 |
 | §8 commands | Task 12 |
-| §9 błędy i stany brzegowe | Task 3 (dane), 7 (limit SSE, 404), 11 (sesja, brak terminali), 12 (brak serwera, brak CLI, retry portu) |
-| §10 testy | każde zadanie + Task 13 |
-| §12 kryteria akceptacji | Task 14 kroki 2–4 |
+| §9 errors and edge cases | Task 3 (data), 7 (SSE limit, 404), 11 (sesja, no terminali), 12 (no serwera, no CLI, retry portu) |
+| §10 tests | every task + Task 13 |
+| §12 kryteria akceptacji | Task 14 stepi 2–4 |
 
-Luka świadoma: kryterium akceptacji §12.1 (instalacja hash-addressed) da się sprawdzić wyłącznie ręcznie w Orce — Task 14 krok 4.
+Conscious gap: acceptance criterion §12.1 (hash-addressed installation) can be checked only manually in Orca — Task 14 step 4.
 
-**2. Placeholder scan** — brak „TBD", „TODO", „obsłuż błędy" bez kodu. Każdy krok kodowy ma treść do wklejenia.
+**2. Placeholder scan** — no „TBD", „TODO", „handle errors" without code. Every code step has content to paste.
 
-**3. Type consistency** — sprawdzone przejścia: `Snapshot` z Taska 3 jest konsumowany identycznie w Taskach 4, 7, 8, 12 (`headline.tokensRemoved`, `headline.liveTokens`, `cache.hitRate`, `session.tokensSaved`, `models[].tokensRemoved`, `clients[].calls`, `history[].tokensRemoved`). `createWatcher` ma wszędzie sygnaturę `{ dir, file, onChange, debounceMs, pollSeconds }`. `KEEPALIVE_MIN_SECONDS`/`KEEPALIVE_MAX_SECONDS` są zdefiniowane raz, w `src/settings.js` (Task 2), i importowane w Tasku 10. `PROXY_FILE`/`LEDGER_FILE` eksportuje `src/sources.js` i używa `src/index.js`. `findOrcaCli`/`openInOrcaBrowser` mają te same nazwy w Taskach 9 i 12.
+**3. Type consistency** — checked transitions: `Snapshot` z of Task 3 is consumed identically in Tasks 4, 7, 8, 12 (`headline.tokensRemoved`, `headline.liveTokens`, `cache.hitRate`, `session.tokensSaved`, `models[].tokensRemoved`, `clients[].calls`, `history[].tokensRemoved`). `createWatcher` has signature everywhere `{ dir, file, onChange, debounceMs, pollSeconds }`. `KEEPALIVE_MIN_SECONDS`/`KEEPALIVE_MAX_SECONDS` are defined once, in `src/settings.js` (Task 2), and imported in Task 10. `PROXY_FILE`/`LEDGER_FILE` exports `src/sources.js` and uses `src/index.js`. `findOrcaCli`/`openInOrcaBrowser` have the same names in Tasks 9 i 12.
 
-Jedna świadoma zależność wsteczna: test „strona dashboardu jest serwowana" (Task 7) potrzebuje assetów z Taska 8 — zapisane wprost w kroku 4 Taska 7.
+One conscious backward dependency: test „dashboard page is served" (Task 7) requires assets from Task 8 — zapisane wprost w stepu 4 of Task 7.
