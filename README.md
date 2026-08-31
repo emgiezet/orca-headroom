@@ -34,7 +34,7 @@ Orca installs plugins from a local path, a Git URL or its marketplace. For this 
 
    | Capability | Why it is needed |
    | --- | --- |
-   | `workspace:read` | Resolves worktree id to path via `worktree.created` events; used as `cwd` for `orca browser goto` |
+   | `workspace:read` | Panel's `workspace.readContext` to get terminal list and worktree info; worktree id → path from `worktree.created` events for `orca browser goto` cwd |
    | `terminal:send` | The "Print savings in terminal" panel button writes `headroom savings` to a selected terminal |
    | `notifications:show` | Command results and integration status |
    | `settings:own` | Reads this plugin's own settings (headroom directory, poll interval, keepalive, port, CLI path) |
@@ -71,10 +71,9 @@ The panel shows no numbers. Host API v1 has no worker → panel channel, so the 
 | `keepaliveSeconds` | `120` | Interval for `settings.get` calls to prevent worker reaping | 30–240 |
 | `orcaCliPath` | `""` | Absolute path to the `orca` CLI; empty means discover it in `PATH` or `~/.config/orca/linux-orca-cli-shim/orca` | — |
 | `port` | `0` | Fixed port for the dashboard server; 0 means pick one | 0 or 1–65535 |
-
-**Stale data threshold**: The dashboard shows data as stale when `lastActivityMs` is older than 2 hours. This threshold is defined as `STALE_THRESHOLD_MS` in `src/dashboard/app.js`.
 | `debug` | `false` | Gates informational logs (`log`) behind this flag; error and warning logs (`logError`) remain unconditional | — |
 
+**Stale data threshold**: The dashboard shows data as stale when `lastActivityMs` is older than 2 hours. This threshold is defined as `STALE_THRESHOLD_MS` in `src/dashboard/app.js`.
 ### Keepalive
 
 The plugin calls `settings.get` every `keepaliveSeconds` (default 120) because Orca's host reaps a worker after 300 seconds of no worker-initiated host call. This is a deliberate cost: without it the worker would be killed, the file watchers would stop, and the dashboard server would disappear.
@@ -88,13 +87,13 @@ These are Orca's constraints, not workarounds waiting to be written:
 - **No `statusBar` contribution**, so there is no always-visible token count. Commands and the dashboard show numbers; the status bar does not.
 - **Panels cannot talk to the worker.** The panel bridge relays exactly three panel-callable host methods: `workspace.readContext`, `terminal.sendText`, `notifications.show`, so the panel cannot ask the worker for data. It is a launcher for the dashboard and the terminal command.
 - **`workspace.readContext` returns no path**, only worktree id, display name, branch, and terminal ids. The plugin learns paths from `worktree.created` events; worktrees created before the plugin was installed become known the first time Orca reports them.
-- **Command invocations carry no worktree context**, so `Headroom: Open savings dashboard` cannot know which worktree you are looking at. It picks the most recently created tracked worktree as the `cwd` for `orca browser goto` if no worktree is tracked.
-- **The panel bridge rate-limits to 30 messages per 10 seconds.** The plugin sends at most three messages per user action (readContext + sendText + show).
+- **Command invocations carry no worktree context**, so `Headroom: Open savings dashboard` cannot know which worktree you are looking at. It picks the most recently created tracked worktree as the `cwd` for `orca browser goto`; returns undefined if none exist.
+- **The panel bridge rate-limits to 30 messages per 10 seconds.** The panel sends at most two messages per button click (readContext + sendText for terminal actions, or a single host call for dashboard).
 
 ## Development
 
 ```bash
-npm test                             # 88 tests, schema fixtures only
+npm test                             # 134 tests
 ORCA_RESOURCES=... npm test  # Add host-contract tests if Orca is installed
 ```
 
@@ -108,7 +107,7 @@ No runtime dependencies, no build step: Orca imports `src/index.js` directly.
 
 The following has been verified on this branch:
 
-- **127 tests passing**, 0 skipped (sources 33, format 6, CLI 2, dashboard 30, server 18, URL state 8, watcher 4, settings 5, panel 21).
+- **134 tests passing**, 0 skipped.
 - **Host contract tests (5/5)** run against the real Orca worker and pass, including the 32-second keepalive proof and activation readiness.
 - **Server security probes**: loopback-only binding verified; symlinked asset returns 404; failing snapshot read returns 500 with no counted client; 10 concurrent slow SSE → 8 accepted, 2 rejected with 503, count returns to zero; listen→close→listen recovery works.
 - **Dashboard walkthrough** performed against `~/.headroom` in a real browser: headline with "11.87 M tokenów usuniętych", "3.71% wejścia wyciętego", "$56.47 oszczędności z kompresji"; separate cache row "$1297.11 z prompt caching · hit rate 88.21% · 304.81 M tokenów z cache"; five per-model bars; per-client rows; populated history canvas. Numbers advanced between consecutive reads, proving the SSE push path. Compact mode collapsed cache, per-model, per-client, and history sections while keeping the session block.
