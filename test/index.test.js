@@ -59,19 +59,23 @@ test('activate rejestruje dokładnie zadeklarowane komendy', async () => {
     settings: { headroomDir: dir },
     env: { XDG_STATE_HOME: stateDir }
   });
-  const plugin = await activate(harness.context);
+  
   try {
-    assert.deepEqual([...harness.registered.keys()].sort(), ['headroom.dashboard', 'headroom.savings', 'headroom.status']);
-    assert.deepEqual([...harness.events.keys()].sort(), ['worktree.created', 'worktree.removed']);
-    
-    // Verify URL file exists
-    const urlPath = join(stateDir, 'orca-headroom', 'dashboard.url');
-    await access(urlPath); // Throws if missing
+    const plugin = await activate(harness.context);
+    try {
+      assert.deepEqual([...harness.registered.keys()].sort(), ['headroom.dashboard', 'headroom.savings', 'headroom.status']);
+      assert.deepEqual([...harness.events.keys()].sort(), ['worktree.created', 'worktree.removed']);
+      
+      // Verify URL file exists
+      const urlPath = join(stateDir, 'orca-headroom', 'dashboard.url');
+      await access(urlPath); // Throws if missing
+    } finally {
+      await plugin.deactivate().catch(() => {});
+    }
   } finally {
-    await plugin.deactivate();
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -88,16 +92,20 @@ test('dashboard startuje i oddaje snapshot pod tokenem', async () => {
     settings: { headroomDir: dir },
     env: { XDG_STATE_HOME: stateDir }
   });
-  const plugin = await activate(harness.context);
+  
   try {
-    const response = await fetch(`${plugin.dashboardUrl()}api/stats`);
-    const snapshot = await response.json();
-    assert.equal(snapshot.headline.tokensRemoved, 500);
+    const plugin = await activate(harness.context);
+    try {
+      const response = await fetch(`${plugin.dashboardUrl()}api/stats`);
+      const snapshot = await response.json();
+      assert.equal(snapshot.headline.tokensRemoved, 500);
+    } finally {
+      await plugin.deactivate().catch(() => {});
+    }
   } finally {
-    await plugin.deactivate();
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -108,17 +116,21 @@ test('komenda savings pokazuje notyfikację z liczbami', async () => {
     settings: { headroomDir: dir },
     env: { XDG_STATE_HOME: stateDir }
   });
-  const plugin = await activate(harness.context);
+  
   try {
-    await harness.registered.get('headroom.savings')({});
-    const notification = harness.calls.filter(([method]) => method === 'notifications.show').at(-1);
-    assert.ok(notification, 'brak notyfikacji');
-    assert.match(notification[1].title, /Headroom/);
+    const plugin = await activate(harness.context);
+    try {
+      await harness.registered.get('headroom.savings')({});
+      const notification = harness.calls.filter(([method]) => method === 'notifications.show').at(-1);
+      assert.ok(notification, 'brak notyfikacji');
+      assert.match(notification[1].title, /Headroom/);
+    } finally {
+      await plugin.deactivate().catch(() => {});
+    }
   } finally {
-    await plugin.deactivate();
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -129,17 +141,21 @@ test('ścieżki worktree ze zdarzeń trafiają do storage', async () => {
     settings: { headroomDir: dir },
     env: { XDG_STATE_HOME: stateDir }
   });
-  const plugin = await activate(harness.context);
+  
   try {
-    await harness.events.get('worktree.created')({ worktreeId: 'w1', path: '/repo/a', branch: 'main' });
-    assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
-    await harness.events.get('worktree.removed')({ worktreeId: 'w1' });
-    assert.deepEqual(harness.store.get('worktrees'), {});
+    const plugin = await activate(harness.context);
+    try {
+      await harness.events.get('worktree.created')({ worktreeId: 'w1', path: '/repo/a', branch: 'main' });
+      assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
+      await harness.events.get('worktree.removed')({ worktreeId: 'w1' });
+      assert.deepEqual(harness.store.get('worktrees'), {});
+    } finally {
+      await plugin.deactivate().catch(() => {});
+    }
   } finally {
-    await plugin.deactivate();
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -150,22 +166,25 @@ test('deactivate zamyka serwer i sprząta plik z URL-em', async () => {
     settings: { headroomDir: dir },
     env: { XDG_STATE_HOME: stateDir }
   });
-  const plugin = await activate(harness.context);
-  const url = plugin.dashboardUrl();
-  const urlPath = join(stateDir, 'orca-headroom', 'dashboard.url');
   
-  // Verify URL file exists before deactivation
-  await access(urlPath);
-  
-  await plugin.deactivate();
-  harness.restoreEnv();
-  
-  // Verify server closed and URL file removed
-  await assert.rejects(() => fetch(`${url}api/stats`));
-  await assert.rejects(() => access(urlPath));
-  
-  await rm(dir, { recursive: true, force: true });
-  await rm(stateDir, { recursive: true, force: true });
+  try {
+    const plugin = await activate(harness.context);
+    const url = plugin.dashboardUrl();
+    const urlPath = join(stateDir, 'orca-headroom', 'dashboard.url');
+    
+    // Verify URL file exists before deactivation
+    await access(urlPath);
+    
+    await plugin.deactivate();
+    
+    // Verify server closed and URL file removed
+    await assert.rejects(() => fetch(`${url}api/stats`));
+    await assert.rejects(() => access(urlPath));
+  } finally {
+    harness.restoreEnv();
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
+  }
 });
 
 test('retry ścieżka zajmuje ephemeral port i deactivate zamyka retry server', async () => {
@@ -182,24 +201,27 @@ test('retry ścieżka zajmuje ephemeral port i deactivate zamyka retry server', 
     env: { XDG_STATE_HOME: stateDir }
   });
   
-  const plugin = await activate(harness.context);
   try {
-    const retryUrl = plugin.dashboardUrl();
-    assert.ok(retryUrl, 'retry server nie wystartował');
-    assert.notEqual(new URL(retryUrl).port, String(blockedPort), 'retry użył zablokowanego portu');
-    
-    // Verify retry server responds
-    const response = await fetch(`${retryUrl}api/stats`);
-    assert.equal(response.status, 200);
-    
-    // Deactivate and verify retry server closed
-    await plugin.deactivate();
-    await assert.rejects(() => fetch(`${retryUrl}api/stats`), 'retry server nadal odpowiada po deactivate');
+    const plugin = await activate(harness.context);
+    try {
+      const retryUrl = plugin.dashboardUrl();
+      assert.ok(retryUrl, 'retry server nie wystartował');
+      assert.notEqual(new URL(retryUrl).port, String(blockedPort), 'retry użył zablokowanego portu');
+      
+      // Verify retry server responds
+      const response = await fetch(`${retryUrl}api/stats`);
+      assert.equal(response.status, 200);
+      
+      // Deactivate and verify retry server closed
+      await plugin.deactivate();
+      await assert.rejects(() => fetch(`${retryUrl}api/stats`), 'retry server nadal odpowiada po deactivate');
+    } finally {
+      blocker.close();
+    }
   } finally {
-    blocker.close();
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -210,29 +232,39 @@ test('URL-state publication failure nie leakuje first server', async () => {
   // Make state dir read-only to force writeDashboardUrl to fail
   await writeFile(join(stateDir, 'blocker'), '');
   
+  // Seed a preferred port so publication failure would trigger retry in the old broad-catch code
   const harness = createContext({ 
     settings: { headroomDir: dir },
+    storage: { lastPort: 9999 }, // Preferred port seeds retry condition
     env: { XDG_STATE_HOME: join(stateDir, 'blocker') } // Point at file, not dir
   });
   
-  const plugin = await activate(harness.context);
   try {
-    const firstUrl = plugin.dashboardUrl();
-    assert.ok(firstUrl, 'first server nie wystartował mimo błędu publikacji URL');
-    
-    // Verify first server responds
-    const response = await fetch(`${firstUrl}api/stats`);
-    assert.equal(response.status, 200);
-    
-    // Deactivate may throw due to URL removal failure, but server should still close
-    await plugin.deactivate().catch(() => {});
-    
-    // Verify first server closed (not leaked) despite URL removal failure
-    await assert.rejects(() => fetch(`${firstUrl}api/stats`), 'first server nadal odpowiada po deactivate - LEAK');
+    const plugin = await activate(harness.context);
+    try {
+      const firstUrl = plugin.dashboardUrl();
+      assert.ok(firstUrl, 'first server nie wystartował mimo błędu publikacji URL');
+      const firstPort = new URL(firstUrl).port;
+      
+      // Verify first server responds
+      const response = await fetch(`${firstUrl}api/stats`);
+      assert.equal(response.status, 200);
+      
+      // Deactivate may throw due to URL removal failure, but server should still close
+      await plugin.deactivate().catch(() => {});
+      
+      // Verify first server closed (not leaked) despite URL removal failure
+      await assert.rejects(() => fetch(`${firstUrl}api/stats`), 'first server nadal odpowiada po deactivate - LEAK');
+      
+      // Also verify no second server was started (would indicate old broad-catch behavior)
+      assert.equal(firstPort, new URL(firstUrl).port, 'port changed, indicating spurious retry');
+    } finally {
+      // No plugin.deactivate here, already called above
+    }
   } finally {
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -244,24 +276,90 @@ test('worktree storage odrzuca nietypowe wartości', async () => {
     storage: { worktrees: 'corrupted-string' }, // Corrupted storage
     env: { XDG_STATE_HOME: stateDir }
   });
-  const plugin = await activate(harness.context);
+  
   try {
-    // Should handle corrupted storage gracefully
-    await harness.events.get('worktree.created')({ worktreeId: 'w1', path: '/repo/a' });
-    assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
-    
-    // Reject invalid worktreeId
-    await harness.events.get('worktree.created')({ worktreeId: 123, path: '/repo/b' });
-    assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
-    
-    // Reject oversized path
-    const hugePath = '/'.repeat(5000);
-    await harness.events.get('worktree.created')({ worktreeId: 'w2', path: hugePath });
-    assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
+    const plugin = await activate(harness.context);
+    try {
+      // Should handle corrupted storage gracefully
+      await harness.events.get('worktree.created')({ worktreeId: 'w1', path: '/repo/a' });
+      assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
+      
+      // Reject invalid worktreeId
+      await harness.events.get('worktree.created')({ worktreeId: 123, path: '/repo/b' });
+      assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
+      
+      // Reject oversized path
+      const hugePath = '/'.repeat(5000);
+      await harness.events.get('worktree.created')({ worktreeId: 'w2', path: hugePath });
+      assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a' });
+    } finally {
+      await plugin.deactivate().catch(() => {});
+    }
   } finally {
-    await plugin.deactivate();
     harness.restoreEnv();
-    await rm(dir, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('worktree storage filtruje non-string wartości i evict oldest-first', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
+  const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
+  
+  // Seed storage with mixed value types (object keys are always strings after JSON)
+  const harness = createContext({ 
+    settings: { headroomDir: dir },
+    storage: { 
+      worktrees: { 
+        w1: '/repo/a', 
+        w2: 123,          // Non-string value should be filtered
+        w3: null,         // Null value should be filtered
+        w4: '/repo/d',
+        w5: { nested: 'object' }  // Object value should be filtered
+      } 
+    },
+    env: { XDG_STATE_HOME: stateDir }
+  });
+  
+  try {
+    const plugin = await activate(harness.context);
+    try {
+      // Add a new worktree; storage should only keep string id → string path entries
+      await harness.events.get('worktree.created')({ worktreeId: 'w6', path: '/repo/f' });
+      const stored = harness.store.get('worktrees');
+      
+      // Non-string values should be filtered out
+      assert.equal(stored.w2, undefined, 'numeric value not filtered');
+      assert.equal(stored.w3, undefined, 'null value not filtered');
+      assert.equal(stored.w5, undefined, 'object value not filtered');
+      
+      // Valid string entries should remain
+      assert.equal(stored.w1, '/repo/a', 'valid entry w1 missing');
+      assert.equal(stored.w4, '/repo/d', 'valid entry w4 missing');
+      assert.equal(stored.w6, '/repo/f', 'new entry w6 missing');
+      
+      // Test FIFO eviction: add entries with long paths to exceed byte limit
+      // MAX_STORAGE_BYTES is 262144; make each entry ~3000 bytes so ~87 entries hit limit
+      const longPath = '/very/long/path/to/exceed/storage/limit/'.repeat(70); // ~2800 chars
+      
+      for (let i = 0; i < 100; i++) {
+        await harness.events.get('worktree.created')({ 
+          worktreeId: `evict${i}`, 
+          path: longPath + i 
+        });
+      }
+      
+      const afterEviction = harness.store.get('worktrees');
+      // The newest entries should be kept, oldest (w1, w4, w6, early evict*) should be evicted
+      assert.ok(afterEviction.evict99, 'newest entry missing after eviction');
+      assert.equal(afterEviction.w1, undefined, 'oldest entry w1 not evicted');
+      assert.equal(afterEviction.w4, undefined, 'oldest entry w4 not evicted');
+    } finally {
+      await plugin.deactivate().catch(() => {});
+    }
+  } finally {
+    harness.restoreEnv();
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });

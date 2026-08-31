@@ -54,23 +54,46 @@ export default async function activate(context) {
     if (!worktrees || typeof worktrees !== 'object' || Array.isArray(worktrees)) {
       return {};
     }
-    return worktrees;
+    // Reconstruct by filtering: only string ids → bounded string paths
+    const validated = {};
+    for (const [id, path] of Object.entries(worktrees)) {
+      if (typeof id === 'string' && id && 
+          typeof path === 'string' && path && 
+          path.length <= MAX_WORKTREE_PATH_LENGTH) {
+        validated[id] = path;
+      }
+    }
+    return validated;
   };
 
   const evictWorktreesIfNeeded = (worktrees) => {
-    const serialized = JSON.stringify(worktrees);
+    let serialized = JSON.stringify(worktrees);
     let bytes = Buffer.byteLength(serialized, 'utf8');
     if (bytes <= MAX_STORAGE_BYTES) return worktrees;
 
-    // FIFO eviction: remove oldest entries until under limit
+    // Evict oldest entries (beginning of Object.entries) until map fits
     const entries = Object.entries(worktrees);
-    const kept = {};
-    for (let i = entries.length - 1; i >= 0; i--) {
-      kept[entries[i][0]] = entries[i][1];
-      bytes = Buffer.byteLength(JSON.stringify(kept), 'utf8');
-      if (bytes <= MAX_STORAGE_BYTES) break;
+    
+    // If newest entry alone exceeds limit, reject it
+    if (entries.length === 1) {
+      log(`worktree entry exceeds storage limit (${bytes} bytes), rejecting`);
+      return {};
     }
-    log(`evicted ${entries.length - Object.keys(kept).length} worktree entries to fit storage limit`);
+    
+    // FIFO eviction: drop from start until serialized map fits
+    let startIndex = 0;
+    while (startIndex < entries.length && bytes > MAX_STORAGE_BYTES) {
+      const candidate = Object.fromEntries(entries.slice(startIndex + 1));
+      serialized = JSON.stringify(candidate);
+      bytes = Buffer.byteLength(serialized, 'utf8');
+      startIndex++;
+    }
+    
+    const kept = Object.fromEntries(entries.slice(startIndex));
+    const evicted = entries.length - Object.keys(kept).length;
+    if (evicted > 0) {
+      log(`evicted ${evicted} oldest worktree entries to fit storage limit`);
+    }
     return kept;
   };
 
