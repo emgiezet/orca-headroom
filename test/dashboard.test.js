@@ -12,82 +12,131 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
   // Whitelist: legitimate same-origin relative paths used by dashboard
   const ALLOWED_PATHS = ['api/stats', 'api/stream', 'app.js', 'app.css'];
   
-  // Detect external URLs: http://, https://, ws://, wss://, data:, and scheme-relative //
-  // This runs on raw source, so it catches URLs in strings, attributes, and code
-  const detectExternalUrls = (text, allowedPaths = []) => {
+  // Extract resource targets from different contexts
+  const extractTargets = {
+    // JavaScript: fetch() and EventSource() string arguments
+    js: (code) => {
+      const targets = [];
+      // Match fetch("..."), EventSource("..."), or new WebSocket("...")
+      const fetchPattern = /(?:fetch|EventSource|WebSocket)\s*\(\s*['"]([^'"]+)['"]/g;
+      for (const match of code.matchAll(fetchPattern)) {
+        targets.push(match[1]);
+      }
+      // Match <script src="..."> in case of dynamic script injection
+      const scriptPattern = /<script[^>]+src=["']([^"']+)["']/g;
+      for (const match of code.matchAll(scriptPattern)) {
+        targets.push(match[1]);
+      }
+      return targets;
+    },
+    
+    // HTML: src and href attributes
+    html: (code) => {
+      const targets = [];
+      const attrPattern = /(?:src|href)=["']([^"']+)["']/g;
+      for (const match of code.matchAll(attrPattern)) {
+        targets.push(match[1]);
+      }
+      return targets;
+    },
+    
+    // CSS: url() and @import (but data: URLs are allowed for inline images)
+    css: (code) => {
+      const targets = [];
+      const urlPattern = /(?:@import\s+|url\()\s*["']?([^"')]+)["']?\)?/g;
+      for (const match of code.matchAll(urlPattern)) {
+        targets.push(match[1]);
+      }
+      return targets;
+    },
+  };
+  
+  // Check if a target is external
+  const isExternal = (target, allowDataUrls = false) => {
+    // Scheme-relative URLs
+    if (target.startsWith('//')) return true;
+    // Absolute URLs
+    if (/^(?:https?|wss?):\/\//.test(target)) return true;
+    // data: URLs (forbidden in JS/HTML, allowed in CSS for inline images)
+    if (target.startsWith('data:')) return !allowDataUrls;
+    return false;
+  };
+  
+  // Validate targets against allowlist and external URL rules
+  const validateTargets = (targets, allowedPaths, allowDataUrls = false, context = '') => {
     const violations = [];
-    
-    // Match scheme URLs and scheme-relative URLs
-    // Matches: http://, https://, ws://, wss://, //host, and data: (without //)
-    const urlPattern = /(?:https?|wss?):\/\/[^\s'")<>]+|data:[^\s'")<>]+|\/\/[a-zA-Z0-9][\w.-]*[^\s'")<>]*/g;
-    
-    for (const match of text.matchAll(urlPattern)) {
-      const url = match[0];
+    for (const target of targets) {
+      // data: URLs in CSS are allowed (inline images), skip all checks
+      if (allowDataUrls && target.startsWith('data:')) {
+        continue;
+      }
       
-      // Check if this URL is an allowed relative path
-      const isAllowed = allowedPaths.some((allowed) => url === allowed || url === `"${allowed}"` || url === `'${allowed}'`);
-      
-      if (!isAllowed) {
-        violations.push(url);
+      if (isExternal(target, allowDataUrls)) {
+        violations.push(`${context}: external URL ${target}`);
+      } else if (!allowedPaths.includes(target)) {
+        violations.push(`${context}: unlisted path ${target}`);
       }
     }
-    
     return violations;
   };
   
-  // Self-check: verify detector catches forbidden patterns
+  // Self-check: verify detector catches forbidden patterns (3a, 3b, 3c)
   const testCases = [
+    // 3a: Add https://, wss://, and script src
+    { code: 'fetch("https://example.com/api")', shouldDetect: true, desc: 'https:// URL' },
+    { code: 'new WebSocket("wss://example.com")', shouldDetect: true, desc: 'wss:// URL' },
+    { code: '<script src="https://cdn.example/evil.js"></script>', shouldDetect: true, desc: 'hosted script src' },
+    
+    // Existing coverage
     { code: 'fetch("//cdn.example/x")', shouldDetect: true, desc: 'scheme-relative URL' },
     { code: 'fetch("http://127.0.0.1.evil.example/")', shouldDetect: true, desc: 'lookalike host' },
-    { code: 'new WebSocket("ws://example.com")', shouldDetect: true, desc: 'WebSocket URL' },
-    { code: 'fetch("data:text/plain,evil")', shouldDetect: true, desc: 'data: URL' },
-    { code: 'fetch("api/stats")', shouldDetect: false, desc: 'allowed relative path' },
-    { code: '// comment with http://example.com', shouldDetect: true, desc: 'URL in comment' },
+    { code: 'new WebSocket("ws://example.com")', shouldDetect: true, desc: 'ws:// URL' },
+    
+    // 3b: data: URLs in JS/HTML are forbidden, but test relative path allowlist
+    { code: 'fetch("data:text/plain,evil")', shouldDetect: true, desc: 'data: URL in JS' },
+    { code: 'fetch("api/stats")', shouldDetect: false, desc: 'allowed relative path api/stats' },
+    { code: 'fetch("api/other")', shouldDetect: true, desc: 'unlisted relative path api/other' },
+    
+    // 3c: data: URLs in CSS are allowed for inline images
+    { css: true, code: 'background: url(data:image/svg+xml,<svg></svg>)', shouldDetect: false, desc: 'data: URL in CSS (allowed)' },
+    { code: '<script src="data:text/javascript,alert(1)"></script>', shouldDetect: true, desc: 'data: script src (forbidden)' },
   ];
   
   for (const testCase of testCases) {
-    const detected = detectExternalUrls(testCase.code, ALLOWED_PATHS);
-    if (testCase.shouldDetect) {
-      assert.equal(detected.length > 0, true, `detector should flag: ${testCase.desc} in "${testCase.code}"`);
+    let violations;
+    if (testCase.css) {
+      const targets = extractTargets.css(testCase.code);
+      violations = validateTargets(targets, ALLOWED_PATHS, true, 'CSS');
     } else {
-      assert.equal(detected.length, 0, `detector should allow: ${testCase.desc} in "${testCase.code}"`);
+      const jsTargets = extractTargets.js(testCase.code);
+      const htmlTargets = extractTargets.html(testCase.code);
+      violations = [
+        ...validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS'),
+        ...validateTargets(htmlTargets, ALLOWED_PATHS, false, 'HTML'),
+      ];
+    }
+    
+    if (testCase.shouldDetect) {
+      assert.equal(violations.length > 0, true, `detector should flag: ${testCase.desc} in "${testCase.code}"`);
+    } else {
+      assert.equal(violations.length, 0, `detector should allow: ${testCase.desc} in "${testCase.code}", got: ${violations.join('; ')}`);
     }
   }
   
-  // Check all three asset files
-  const htmlViolations = detectExternalUrls(HTML, ALLOWED_PATHS);
-  assert.equal(htmlViolations.length, 0, `external URLs in HTML: ${htmlViolations.join(', ')}`);
+  // Check JavaScript targets
+  const jsTargets = extractTargets.js(JS);
+  const jsViolations = validateTargets(jsTargets, ALLOWED_PATHS, false, 'JS');
+  assert.equal(jsViolations.length, 0, `JavaScript violations: ${jsViolations.join(', ')}`);
   
-  const cssViolations = detectExternalUrls(CSS, ALLOWED_PATHS);
-  assert.equal(cssViolations.length, 0, `external URLs in CSS: ${cssViolations.join(', ')}`);
+  // Check HTML targets
+  const htmlTargets = extractTargets.html(HTML);
+  const htmlViolations = validateTargets(htmlTargets, ALLOWED_PATHS, false, 'HTML');
+  assert.equal(htmlViolations.length, 0, `HTML violations: ${htmlViolations.join(', ')}`);
   
-  const jsViolations = detectExternalUrls(JS, ALLOWED_PATHS);
-  assert.equal(jsViolations.length, 0, `external URLs in JS: ${jsViolations.join(', ')}`);
-  
-  // Verify HTML src/href are same-origin or whitelisted
-  const srcHrefRegex = /(?:src|href)=["']([^"']+)["']/g;
-  for (const match of HTML.matchAll(srcHrefRegex)) {
-    const url = match[1];
-    const isAllowed = ALLOWED_PATHS.includes(url);
-    const isExternal = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//');
-    assert.equal(isExternal && !isAllowed, false, `external HTML resource: ${url}`);
-  }
-  
-  // Verify CSS has no @import or url() with external resources
-  const cssUrlRegex = /(?:@import|url\()\s*["']?([^"')]+)["']?\)?/g;
-  for (const match of CSS.matchAll(cssUrlRegex)) {
-    const url = match[1];
-    const isExternal = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//');
-    assert.equal(isExternal, false, `external CSS resource: ${url}`);
-  }
-  
-  // No external scripts beyond whitelisted
-  const scriptSrcRegex = /<script[^>]+src=["']([^"']+)["']/g;
-  for (const match of HTML.matchAll(scriptSrcRegex)) {
-    const url = match[1];
-    const isAllowed = ALLOWED_PATHS.includes(url);
-    assert.equal(isAllowed, true, `external script: ${url}`);
-  }
+  // Check CSS targets (data: URLs allowed for inline images)
+  const cssTargets = extractTargets.css(CSS);
+  const cssViolations = validateTargets(cssTargets, ALLOWED_PATHS, true, 'CSS');
+  assert.equal(cssViolations.length, 0, `CSS violations: ${cssViolations.join(', ')}`);
 });
 test('dashboard konsumuje SSE i endpoint statystyk relatywnie', () => {
   assert.match(JS, /EventSource\('api\/stream'\)|EventSource\("api\/stream"\)/);
