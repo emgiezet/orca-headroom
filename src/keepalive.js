@@ -13,7 +13,8 @@ export function startKeepalive({
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
 }) {
-  const clamped = Math.min(KEEPALIVE_MAX_SECONDS, Math.max(KEEPALIVE_MIN_SECONDS, Math.trunc(seconds)));
+  const validated = typeof seconds === 'number' && Number.isFinite(seconds) ? seconds : 120;
+  const clamped = Math.min(KEEPALIVE_MAX_SECONDS, Math.max(KEEPALIVE_MIN_SECONDS, Math.trunc(validated)));
   const intervalMs = clamped * 1000;
   const timer = setIntervalFn(() => {
     Promise.resolve()

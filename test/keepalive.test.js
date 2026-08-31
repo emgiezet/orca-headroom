@@ -54,3 +54,20 @@ test('błąd host calla jest logowany, nie rzucany', async () => {
   assert.equal(logs.length, 1);
   assert.match(logs[0], /host gone/);
 });
+
+test('śmieci lub NaN w seconds wracają do domyślnego 120 s w przedziale', () => {
+  const { setIntervalFn, clearIntervalFn } = fakeTimers();
+  // NaN
+  assert.equal(startKeepalive({ hostCall: async () => ({}), seconds: NaN, setIntervalFn, clearIntervalFn }).intervalMs, 120_000);
+  // non-numeric string
+  assert.equal(startKeepalive({ hostCall: async () => ({}), seconds: 'nonsense', setIntervalFn, clearIntervalFn }).intervalMs, 120_000);
+  // numeric string (not a number type)
+  assert.equal(startKeepalive({ hostCall: async () => ({}), seconds: '200', setIntervalFn, clearIntervalFn }).intervalMs, 120_000);
+  // fractional value truncated and clamped
+  assert.equal(startKeepalive({ hostCall: async () => ({}), seconds: 45.7, setIntervalFn, clearIntervalFn }).intervalMs, 45_000);
+  // verify all stay within bounds
+  for (const input of [NaN, 'nonsense', '200', 45.7, -1, 9999]) {
+    const result = startKeepalive({ hostCall: async () => ({}), seconds: input, setIntervalFn, clearIntervalFn });
+    assert.ok(result.intervalMs >= 30_000 && result.intervalMs <= 240_000, `intervalMs ${result.intervalMs} must be in [30_000, 240_000] for input ${input}`);
+  }
+});
