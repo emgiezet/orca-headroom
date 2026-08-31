@@ -308,6 +308,42 @@ test('Important 1 — empty by_model object yields valid headline from lifetime 
   assert.equal(view.models.length, 0, 'empty by_model yields no model rows');
 });
 
+test('B1 — by_model absent entirely yields null headline', () => {
+  const view = buildProxyView({ ...PROXY, by_model: undefined });
+  assert.equal(view.tokensRemoved, null, 'absent by_model must yield null headline');
+  assert.equal(view.models.length, 0, 'absent by_model yields no model rows');
+});
+
+test('B1 — by_model as array yields null headline', () => {
+  const view = buildProxyView({ ...PROXY, by_model: [] });
+  assert.equal(view.tokensRemoved, null, 'array by_model must yield null headline');
+  assert.equal(view.models.length, 0, 'array by_model yields no model rows');
+});
+
+test('B1 — model missing only tool_tokens_saved is hidden', () => {
+  const byModel = Object.fromEntries(
+    Object.entries(PROXY.by_model).map(([k, v]) => [k, { ...v }])
+  );
+  delete byModel['claude-opus-5'].tool_tokens_saved;
+  // Keep tokens_saved present
+  const view = buildProxyView({ ...PROXY, by_model: byModel });
+  assert.equal(view.tokensRemoved, null, 'missing tool_tokens_saved in any model yields null headline');
+  const modelNames = view.models.map((m) => m.model);
+  assert.equal(modelNames.includes('claude-opus-5'), false, 'model missing only tool_tokens_saved must be hidden');
+});
+
+test('B1 — model missing only tokens_saved is hidden', () => {
+  const byModel = Object.fromEntries(
+    Object.entries(PROXY.by_model).map(([k, v]) => [k, { ...v }])
+  );
+  delete byModel['claude-opus-5'].tokens_saved;
+  // Keep tool_tokens_saved present
+  const view = buildProxyView({ ...PROXY, by_model: byModel });
+  assert.equal(view.tokensRemoved, null, 'missing tokens_saved in any model yields null headline');
+  const modelNames = view.models.map((m) => m.model);
+  assert.equal(modelNames.includes('claude-opus-5'), false, 'model missing only tokens_saved must be hidden');
+});
+
 test('Important 2 — corrupt JSON retains previous proxy and adds warning', async () => {
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -330,11 +366,12 @@ test('Important 2 — corrupt JSON retains previous proxy and adds warning', asy
     assert.equal(second.headline.tokensRemoved, 3575592, 'values should be retained');
     assert.ok(second.warnings.includes('proxy-unparsable'), 'warning should be added');
     
-    // Fix it
-    writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
+    // Fix it with CHANGED values to prove replacement, not retention
+    const changedProxy = { ...PROXY, lifetime: { ...PROXY.lifetime, tokens_saved: 99999 } };
+    writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(changedProxy));
     const third = await reader.read();
     assert.equal(third.mode, 'proxy');
-    assert.equal(third.headline.tokensRemoved, 3575592);
+    assert.equal(third.headline.tokensRemoved, 3200115, 'changed proxy should replace retained one (99999 + 3100116)');
     assert.ok(!third.warnings.includes('proxy-unparsable'), 'warning should be cleared');
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -397,6 +434,26 @@ test('Important 2 — ENOENT does not retain previous proxy', async () => {
     const second = await reader.read();
     assert.equal(second.mode, 'missing', 'should switch to missing mode when file is absent');
     assert.ok(!second.warnings.includes('proxy-unparsable'), 'no unparsable warning for missing file');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('B2 — corruption without previous proxy still attaches warning', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createSnapshotReader } = await import('../src/sources.js');
+  
+  const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
+  try {
+    // Write corrupt JSON from the start, no previous good proxy
+    writeFileSync(join(dir, 'proxy_savings.json'), '{invalid json');
+    const reader = createSnapshotReader({ dir });
+    const snap = await reader.read();
+    // Without a previous proxy, it should fall back to missing or ledger-only
+    assert.ok(snap.mode === 'missing' || snap.mode === 'ledger-only', 'should fall back without previous proxy');
+    assert.ok(snap.warnings.includes('proxy-unparsable'), 'corruption should attach warning even without previous proxy');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

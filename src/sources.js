@@ -80,24 +80,24 @@ export function buildProxyView(data) {
 
   const lifetime = data?.lifetime ?? {};
   // Distinguish absent/invalid by_model from genuinely empty object
-  const byModelPresent = data?.by_model && typeof data.by_model === 'object';
+  const byModelPresent = data?.by_model && typeof data.by_model === 'object' && !Array.isArray(data.by_model);
   const rows = byModelPresent ? data.by_model : null;
 
   let toolTotal = null;
   const models = [];
   if (rows !== null) {
     toolTotal = 0;
-    let allModelsHaveToolData = true;
+    let allModelsComplete = true;  // Track if all models have both tool and message data
     for (const [model, row] of Object.entries(rows)) {
       const tool = num(row?.tool_tokens_saved);
       const message = num(row?.tokens_saved);
       const inputTokens = num(row?.total_input_tokens);
-      // Track if any model is missing tool data
-      if (tool === null) allModelsHaveToolData = false;
-      // tokensRemoved is null only when BOTH tool and message are unknown
-      const tokensRemoved = tool === null && message === null ? null : (tool ?? 0) + (message ?? 0);
+      // Track if any model is missing either field
+      if (tool === null || message === null) allModelsComplete = false;
+      // tokensRemoved requires BOTH tool and message to be known - no zero substitution
+      const tokensRemoved = tool !== null && message !== null ? tool + message : null;
       if (tool !== null) toolTotal += tool;
-      // Hide row if we cannot render it
+      // Hide row if we cannot render it - skip rows with unknown tokensRemoved
       if (tokensRemoved === null && inputTokens === null) continue;
       if (tokensRemoved === null || tokensRemoved <= 0) continue;
       models.push({
@@ -109,8 +109,8 @@ export function buildProxyView(data) {
       });
     }
     models.sort((left, right) => right.tokensRemoved - left.tokensRemoved);
-    // If any model is missing tool_tokens_saved, the tool total is incomplete
-    if (!allModelsHaveToolData) toolTotal = null;
+    // If any model is incomplete, the tool total is incomplete
+    if (!allModelsComplete) toolTotal = null;
   }
 
   const prefixCache = data?.lifetime_metrics?.prefix_cache ?? {};
@@ -325,7 +325,7 @@ export async function readSnapshot({ dir, previousSnapshot = null, now = Date.no
     }
   }
 
-  // On parse or read failure, retain the previous good proxy and attach warning
+  // On parse or read failure, retain the previous good proxy if available
   if ((parseError || proxyReadError) && previousProxy !== null) {
     proxy = previousProxy;
   }
@@ -333,8 +333,9 @@ export async function readSnapshot({ dir, previousSnapshot = null, now = Date.no
   const events = ledgerText === null ? [] : parseLedger(ledgerText);
   const snapshot = mergeSnapshot({ proxy, events, now, fileMtimeMs });
   
-  // Attach proxy-unparsable warning if parse failed or read failed (and we had a previous proxy)
-  if ((parseError || proxyReadError) && previousProxy !== null) {
+  // Attach proxy-unparsable warning for corruption (parse failure or non-ENOENT read error)
+  // even when there's no previous proxy to retain
+  if (parseError || proxyReadError) {
     snapshot.warnings = [...snapshot.warnings, 'proxy-unparsable'];
   }
   
