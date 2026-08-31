@@ -21,8 +21,8 @@ const MAX_WORKTREE_PATH_LENGTH = 4096;
  * domyślny eksport raz, a potem dostarcza zdarzenia i wywołania komend.
  */
 export default async function activate(context) {
-  const log = (message) => context.log?.(`[headroom] ${message}`);
-  const hostCall = (method, params) => context.host.call(method, params);
+  const log = (message) => settings.debug && context.log?.(`[headroom] ${message}`);
+  const logError = (message) => context.log?.(`[headroom] ${message}`);
 
   const settingsResult = await hostCall('settings.get', {}).catch(() => ({ settings: {} }));
   const settings = normalizeSettings(settingsResult?.settings);
@@ -30,8 +30,7 @@ export default async function activate(context) {
   let lastError = null;
   const snapshotReader = createSnapshotReader({ dir: settings.headroomDir });
   let snapshot = await snapshotReader.read().catch((error) => {
-    lastError = error.message;
-    log(`initial snapshot failed: ${error.message}`);
+    logError(`initial snapshot failed: ${error.message}`);
     return null;
   });
 
@@ -111,8 +110,7 @@ export default async function activate(context) {
 
   const token = createToken();
   const preferredPort = Number(await readStorage(STORAGE_LAST_PORT));
-  
-  // CONTROLLER RULING FIX: Use `let` for server so we can reassign it if retry succeeds
+  // Server reference must be reassignable: ephemeral-port retry creates new instance
   let activeServer = createDashboardServer({
     token,
     dashboardDir: DASHBOARD_DIR,
@@ -128,8 +126,7 @@ export default async function activate(context) {
     bound = await activeServer.listen();
     dashboardUrl = bound.url;
   } catch (listenError) {
-    lastError = `dashboard server failed: ${listenError.message}`;
-    log(lastError);
+      logError(lastError);
 
     // Retry on ephemeral port if a preferred port was attempted
     if (settings.port || preferredPort) {
@@ -143,8 +140,7 @@ export default async function activate(context) {
         bound = await retryServer.listen();
         await activeServer.close().catch(() => {}); // Close failed server before replacing
         activeServer = retryServer;
-        dashboardUrl = bound.url;
-        log(`dashboard listening on ephemeral port ${bound.url}`);
+        logError(lastError);
       } catch (retryError) {
         lastError = `retry on ephemeral port failed: ${retryError.message}`;
         log(lastError);
@@ -164,8 +160,7 @@ export default async function activate(context) {
       await writeDashboardUrl(bound.url);
       log(`dashboard state published: ${bound.url}`);
     } catch (pubError) {
-      lastError = `dashboard bound but state publication failed: ${pubError.message}`;
-      log(lastError);
+      logError(lastError);
       // Server remains bound and functional; URL state inconsistent but not fatal
     }
   } else {
