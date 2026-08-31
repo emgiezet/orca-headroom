@@ -13,6 +13,8 @@ import { createWatcher } from './watcher.js';
 const DASHBOARD_DIR = join(dirname(fileURLToPath(import.meta.url)), 'dashboard');
 const STORAGE_WORKTREES = 'worktrees';
 const STORAGE_LAST_PORT = 'lastPort';
+const MAX_STORAGE_BYTES = 262144;
+const MAX_WORKTREE_PATH_LENGTH = 4096;
 
 /**
  * Wejście pluginu. Orca importuje ten moduł w forkowanym workerze Node i woła
@@ -35,9 +37,42 @@ export default async function activate(context) {
     const result = await hostCall('storage.get', { key }).catch(() => ({ value: undefined }));
     return result?.value;
   };
-  const writeStorage = (key, value) => hostCall('storage.set', { key, value }).catch((error) => {
-    log(`storage.set ${key} failed: ${error.message}`);
-  });
+  const writeStorage = async (key, value) => {
+    const serialized = JSON.stringify(value);
+    const bytes = Buffer.byteLength(serialized, 'utf8');
+    if (bytes > MAX_STORAGE_BYTES) {
+      throw new Error(`storage value exceeds ${MAX_STORAGE_BYTES} bytes: ${bytes}`);
+    }
+    return hostCall('storage.set', { key, value }).catch((error) => {
+      log(`storage.set ${key} failed: ${error.message}`);
+      throw error;
+    });
+  };
+
+  // Validate and evict worktrees map to stay under byte limit
+  const validateWorktrees = (worktrees) => {
+    if (!worktrees || typeof worktrees !== 'object' || Array.isArray(worktrees)) {
+      return {};
+    }
+    return worktrees;
+  };
+
+  const evictWorktreesIfNeeded = (worktrees) => {
+    const serialized = JSON.stringify(worktrees);
+    let bytes = Buffer.byteLength(serialized, 'utf8');
+    if (bytes <= MAX_STORAGE_BYTES) return worktrees;
+
+    // FIFO eviction: remove oldest entries until under limit
+    const entries = Object.entries(worktrees);
+    const kept = {};
+    for (let i = entries.length - 1; i >= 0; i--) {
+      kept[entries[i][0]] = entries[i][1];
+      bytes = Buffer.byteLength(JSON.stringify(kept), 'utf8');
+      if (bytes <= MAX_STORAGE_BYTES) break;
+    }
+    log(`evicted ${entries.length - Object.keys(kept).length} worktree entries to fit storage limit`);
+    return kept;
+  };
 
   const token = createToken();
   const preferredPort = Number(await readStorage(STORAGE_LAST_PORT));
@@ -51,34 +86,56 @@ export default async function activate(context) {
   });
 
   let dashboardUrl = null;
+  let bound = null;
+
+  // Try to bind the server; narrow catch to listen() only
   try {
-    const bound = await activeServer.listen();
+    bound = await activeServer.listen();
     dashboardUrl = bound.url;
-    await writeStorage(STORAGE_LAST_PORT, bound.port);
-    await writeDashboardUrl(bound.url);
-    log(`dashboard listening on ${bound.url}`);
-  } catch (error) {
-    lastError = `dashboard server failed: ${error.message}`;
+  } catch (listenError) {
+    lastError = `dashboard server failed: ${listenError.message}`;
     log(lastError);
+
+    // Retry on ephemeral port if a preferred port was attempted
     if (settings.port || preferredPort) {
       try {
-        // CONTROLLER RULING FIX: Create new server and reassign activeServer
         const retryServer = createDashboardServer({
           token,
           dashboardDir: DASHBOARD_DIR,
           getSnapshot: async () => snapshot ?? (await readSnapshot({ dir: settings.headroomDir })),
           port: 0,
         });
-        const bound = await retryServer.listen();
-        activeServer = retryServer;  // Reassign so deactivate() closes the right server
+        bound = await retryServer.listen();
+        await activeServer.close().catch(() => {}); // Close failed server before replacing
+        activeServer = retryServer;
         dashboardUrl = bound.url;
-        await writeStorage(STORAGE_LAST_PORT, bound.port);
-        await writeDashboardUrl(bound.url);
         log(`dashboard listening on ephemeral port ${bound.url}`);
       } catch (retryError) {
-        log(`retry on ephemeral port failed: ${retryError.message}`);
+        lastError = `retry on ephemeral port failed: ${retryError.message}`;
+        log(lastError);
+        bound = null;
+        // Invalidate stale lastPort since both attempts failed
+        await writeStorage(STORAGE_LAST_PORT, null).catch(() => {});
       }
+    } else {
+      bound = null;
     }
+  }
+
+  // Publish bound state if successful; keep server intact if publication fails
+  if (bound) {
+    try {
+      await writeStorage(STORAGE_LAST_PORT, bound.port);
+      await writeDashboardUrl(bound.url);
+      log(`dashboard state published: ${bound.url}`);
+    } catch (pubError) {
+      lastError = `dashboard bound but state publication failed: ${pubError.message}`;
+      log(lastError);
+      // Server remains bound and functional; URL state inconsistent but not fatal
+    }
+  } else {
+    // No server bound; clear stale URL state
+    await removeDashboardUrl().catch(() => {});
   }
 
   const refresh = async () => {
@@ -106,7 +163,8 @@ export default async function activate(context) {
   const notify = (payload) => hostCall('notifications.show', payload).catch((error) => log(`notification failed: ${error.message}`));
 
   const pickWorktreeCwd = async () => {
-    const worktrees = (await readStorage(STORAGE_WORKTREES)) ?? {};
+    const stored = await readStorage(STORAGE_WORKTREES);
+    const worktrees = validateWorktrees(stored);
     const paths = Object.values(worktrees).filter((path) => typeof path === 'string' && path);
     return paths.at(-1) ?? undefined;
   };
@@ -149,26 +207,69 @@ export default async function activate(context) {
   });
 
   context.events.on('worktree.created', async (payload) => {
-    if (!payload?.worktreeId || typeof payload.path !== 'string') return;
-    const worktrees = (await readStorage(STORAGE_WORKTREES)) ?? {};
-    worktrees[payload.worktreeId] = payload.path;
-    await writeStorage(STORAGE_WORKTREES, worktrees);
+    const { worktreeId, path } = payload || {};
+    if (typeof worktreeId !== 'string' || !worktreeId) return;
+    if (typeof path !== 'string' || !path || path.length > MAX_WORKTREE_PATH_LENGTH) {
+      log(`worktree.created: invalid path for ${worktreeId}`);
+      return;
+    }
+
+    const stored = await readStorage(STORAGE_WORKTREES);
+    const worktrees = validateWorktrees(stored);
+    worktrees[worktreeId] = path;
+    const evicted = evictWorktreesIfNeeded(worktrees);
+    await writeStorage(STORAGE_WORKTREES, evicted).catch((error) => {
+      log(`worktree.created storage failed: ${error.message}`);
+    });
   });
 
   context.events.on('worktree.removed', async (payload) => {
-    if (!payload?.worktreeId) return;
-    const worktrees = (await readStorage(STORAGE_WORKTREES)) ?? {};
-    delete worktrees[payload.worktreeId];
-    await writeStorage(STORAGE_WORKTREES, worktrees);
+    const { worktreeId } = payload || {};
+    if (typeof worktreeId !== 'string' || !worktreeId) return;
+
+    const stored = await readStorage(STORAGE_WORKTREES);
+    const worktrees = validateWorktrees(stored);
+    delete worktrees[worktreeId];
+    await writeStorage(STORAGE_WORKTREES, worktrees).catch((error) => {
+      log(`worktree.removed storage failed: ${error.message}`);
+    });
   });
 
   return {
     dashboardUrl: () => dashboardUrl,
     async deactivate() {
-      keepalive.stop();
-      for (const watcher of watchers) watcher.stop();
-      await activeServer.close();  // CONTROLLER RULING FIX: Close the active server
-      await removeDashboardUrl().catch(() => {});
+      // Run every cleanup independently to prevent one failure from skipping others
+      const cleanups = [];
+      
+      try {
+        keepalive.stop();
+      } catch (error) {
+        cleanups.push(`keepalive.stop: ${error.message}`);
+      }
+
+      for (const watcher of watchers) {
+        try {
+          watcher.stop();
+        } catch (error) {
+          cleanups.push(`watcher.stop: ${error.message}`);
+        }
+      }
+
+      try {
+        await activeServer.close();
+      } catch (error) {
+        cleanups.push(`server.close: ${error.message}`);
+      }
+
+      try {
+        await removeDashboardUrl();
+      } catch (error) {
+        cleanups.push(`removeDashboardUrl: ${error.message}`);
+      }
+
+      if (cleanups.length > 0) {
+        throw new Error(`deactivate encountered errors: ${cleanups.join('; ')}`);
+      }
     },
   };
 }
