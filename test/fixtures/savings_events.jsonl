@@ -1,0 +1,3 @@
+{"v":1,"ts":"2026-08-31T09:20:00.000000+00:00","before":40000,"after":38000,"saved":2000,"cost_usd":0.01,"model":"claude-opus-5","client":"claude-code","source":"proxy","pid":1}
+{"v":1,"ts":"2026-08-31T10:47:08.146148+00:00","before":133908,"after":126793,"saved":7115,"cost_usd":0.035575,"model":"claude-opus-5","client":"claude-code","source":"proxy","pid":3608431}
+{"v":1,"ts":"2026-08-31T10:48:00.000000+00:00","before":1000,"after":9

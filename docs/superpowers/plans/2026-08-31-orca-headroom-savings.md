@@ -1842,13 +1842,13 @@ test('otwarcie dashboardu woła orca browser goto z cwd worktree', async () => {
   const result = await openInOrcaBrowser({
     cliPath: '/opt/orca',
     url: 'http://127.0.0.1:45123/d/abc/',
-    cwd: '/home/mgz/workspace/repo',
+    cwd: '/tmp/example-worktree',
     spawnFn,
   });
   assert.deepEqual(result, { ok: true });
   assert.equal(calls[0].command, '/opt/orca');
   assert.deepEqual(calls[0].args, ['browser', 'goto', '--url', 'http://127.0.0.1:45123/d/abc/']);
-  assert.equal(calls[0].options.cwd, '/home/mgz/workspace/repo');
+  assert.equal(calls[0].options.cwd, '/tmp/example-worktree');
 });
 
 test('niezerowy kod wyjścia wraca jako błąd z treścią stderr', async () => {
@@ -2875,7 +2875,7 @@ Otwórz wypisany URL w przeglądarce i potwierdź wzrokowo: headline z tokenami,
 
 - [ ] **Step 4: Weryfikacja w Orce**
 
-1. Orca → Settings → Plugins → włącz system pluginów, zainstaluj z lokalnej ścieżki `/home/mgz/workspace/orca-headroom`.
+1. Orca → Settings → Plugins → włącz system pluginów, zainstaluj z lokalnej ścieżki `<path-to-this-checkout>`.
 2. Zatwierdź zgodę i sprawdź, że lista capabilities pokazuje dokładnie sześć pozycji.
 3. Otwórz panel „Headroom Savings" w sidebarze, wybierz terminal, kliknij „Open dashboard" — dashboard musi otworzyć się we wbudowanej przeglądarce.
 4. Z palety uruchom `Headroom: Show savings summary` i `Headroom: Show integration status` — obie notyfikacje muszą pokazać realne liczby.

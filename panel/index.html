@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; color: #e6e8ee; background: transparent; }
+  h1 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  p { margin: 0 0 8px; color: #8b93a7; }
+  button { width: 100%; margin-bottom: 6px; padding: 6px 10px; border: 1px solid #8b93a7; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  select { width: 100%; margin-bottom: 10px; padding: 4px; background: #1b1f2a; color: inherit; border: 1px solid #8b93a7; border-radius: 6px; }
+  code { display: block; white-space: pre-wrap; word-break: break-all; background: #1b1f2a; border-radius: 6px; padding: 6px; font-size: 11px; color: #b8c0d4; }
+  .status { min-height: 1.5em; color: #e0af68; }
+  dl { margin: 12px 0 0; color: #8b93a7; font-size: 12px; }
+  dt { font-weight: 600; color: #e6e8ee; margin-top: 8px; }
+  dd { margin: 2px 0 0; }
+</style>
+</head>
+<body>
+<h1>Headroom Savings</h1>
+<p>Liczby żyją w dashboardzie — panel Orki jest piaskownicą bez dostępu do danych pluginu, więc nie udaje, że je ma.</p>
+
+<select id="terminal" aria-label="Terminal"></select>
+<button id="open" type="button" disabled>Open dashboard</button>
+<button id="print" type="button" disabled>Print savings in terminal</button>
+<p class="status" id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+
+<p>Komenda do wklejenia ręcznie:</p>
+<code id="snippet"></code>
+
+<dl>
+  <dt>Tokeny usunięte</dt>
+  <dd>Kompresja wiadomości plus deferral schematów narzędzi — to, czego headroom nie wysłał do modelu.</dd>
+  <dt>Cache</dt>
+  <dd>Osobna pozycja w dashboardzie. To prompt caching providera, nie zasługa kompresji.</dd>
+</dl>
+
+<script>
+'use strict';
+const OPEN_SNIPPET = 'f="${XDG_STATE_HOME:-$HOME/.local/state}/orca-headroom/dashboard.url"; [ -s "$f" ] && orca browser goto --url "$(cat "$f")" || echo "Headroom: dashboard nie dziala - uruchom komende Headroom: Status"';
+const PRINT_SNIPPET = 'headroom savings --days 7';
+
+const pending = new Map();
+let nextRequestId = 1;
+
+function call(action, params) {
+  const ALLOWED_ACTIONS = new Set(['workspace.readContext', 'terminal.sendText', 'notifications.show']);
+  if (!ALLOWED_ACTIONS.has(action)) {
+    return Promise.reject(new Error(`Action '${action}' is not panel-callable`));
+  }
+  return new Promise((resolve, reject) => {
+    const requestId = 'r' + nextRequestId++;
+    pending.set(requestId, { resolve, reject });
+    parent.postMessage({ type: 'orca-panel-action', requestId, action, params }, '*');
+  });
+}
+
+window.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'orca-panel-action-result') return;
+  const entry = pending.get(data.requestId);
+  if (!entry) return;
+  pending.delete(data.requestId);
+  if (data.ok) entry.resolve(data.value);
+  else entry.reject(new Error(data.errorCode === 'unavailable' ? 'session-lost' : (data.error || 'panel action failed')));
+});
+
+const terminalSelect = document.getElementById('terminal');
+const openButton = document.getElementById('open');
+const printButton = document.getElementById('print');
+const statusLine = document.getElementById('status');
+document.getElementById('snippet').textContent = OPEN_SNIPPET;
+
+function setStatus(message) {
+  statusLine.textContent = message || '';
+}
+
+function fail(error) {
+  if (error && error.message === 'session-lost') {
+    setStatus('Sesja panelu wygasła — zamknij i otwórz panel ponownie.');
+    openButton.disabled = true;
+    printButton.disabled = true;
+    return;
+  }
+  setStatus(error && error.message ? error.message : 'Nie udało się wykonać akcji.');
+}
+
+async function loadTerminals() {
+  try {
+    const context = await call('workspace.readContext', {});
+    const terminals = (context && Array.isArray(context.terminals)) ? context.terminals : [];
+    terminalSelect.textContent = '';
+    for (const terminal of terminals) {
+      const option = document.createElement('option');
+      option.value = terminal.id;
+      option.textContent = terminal.id;
+      terminalSelect.append(option);
+    }
+    const usable = terminals.length > 0;
+    openButton.disabled = !usable;
+    printButton.disabled = !usable;
+    terminalSelect.disabled = !usable;
+    setStatus(usable ? '' : 'Brak otwartego terminala w tym worktree — otwórz terminal i wróć tutaj.');
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function sendToTerminal(text) {
+  const terminalId = terminalSelect.value;
+  if (!terminalId) return setStatus('Wybierz terminal.');
+  try {
+    const result = await call('terminal.sendText', { terminalId, text, enter: true });
+    setStatus(result && result.accepted ? 'Wysłane do terminala.' : 'Terminal odrzucił komendę.');
+  } catch (error) {
+    fail(error);
+  }
+}
+
+openButton.addEventListener('click', () => sendToTerminal(OPEN_SNIPPET));
+printButton.addEventListener('click', () => sendToTerminal(PRINT_SNIPPET));
+terminalSelect.addEventListener('focus', loadTerminals);
+loadTerminals();
+</script>
+</body>
+</html>
