@@ -130,7 +130,8 @@ export default async function activate(context) {
     bound = await activeServer.listen();
     dashboardUrl = bound.url;
   } catch (listenError) {
-      logError(lastError);
+    lastError = `dashboard server failed: ${listenError.message}`;
+    logError(lastError);
 
     // Retry on ephemeral port if a preferred port was attempted
     if (settings.port || preferredPort) {
@@ -144,7 +145,8 @@ export default async function activate(context) {
         bound = await retryServer.listen();
         await activeServer.close().catch(() => {}); // Close failed server before replacing
         activeServer = retryServer;
-        logError(lastError);
+        dashboardUrl = bound.url;
+        log(`dashboard listening on ephemeral port ${dashboardUrl}`);
       } catch (retryError) {
         lastError = `retry on ephemeral port failed: ${retryError.message}`;
         log(lastError);
