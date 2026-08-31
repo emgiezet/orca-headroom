@@ -8,7 +8,7 @@ const HTML = readFileSync(new URL('../src/dashboard/index.html', import.meta.url
 const CSS = readFileSync(new URL('../src/dashboard/app.css', import.meta.url), 'utf8');
 const JS = readFileSync(new URL('../src/dashboard/app.js', import.meta.url), 'utf8');
 
-test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
+test('dashboard loads nothing from the network outside its own origin', () => {
   // Whitelist: legitimate same-origin relative paths used by dashboard
   const ALLOWED_PATHS = ['api/stats', 'api/stream', 'app.js', 'app.css'];
   
@@ -214,20 +214,20 @@ test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
   
   assert.equal(allViolations.length, 0, `External URL violations: ${allViolations.join('; ')}`);
 });
-test('dashboard konsumuje SSE i endpoint statystyk relatywnie', () => {
+test('dashboard consumes SSE and stats endpoint relatively', () => {
   assert.match(JS, /EventSource\('api\/stream'\)|EventSource\("api\/stream"\)/);
   assert.match(JS, /['"]api\/stats['"]/);
 });
 
-test('gęstość jest pamiętana w localStorage', () => {
+test('density is remembered in localStorage', () => {
   assert.match(JS, /orca-headroom-density/);
 });
 
-test('cache jest opisany jako prompt caching providera', () => {
+test('cache is described as provider prompt caching', () => {
   assert.match(HTML + JS, /prompt caching/i);
 });
 
-test('brakujące wartości ukrywają element, nie renderują zera — behavioral', () => {
+test('missing values hide element, do not render zero — behavioral', () => {
   const nodes = new Map();
   
   const mockElement = (id) => {

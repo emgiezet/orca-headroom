@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <style>
@@ -18,26 +18,26 @@
 </head>
 <body>
 <h1>Headroom Savings</h1>
-<p>Liczby żyją w dashboardzie — panel Orki jest piaskownicą bez dostępu do danych pluginu, więc nie udaje, że je ma.</p>
+<p>The numbers live in the dashboard — the Orca panel is a sandbox with no access to plugin data, so it does not pretend to have any.</p>
 
 <select id="terminal" aria-label="Terminal"></select>
 <button id="open" type="button" disabled>Open dashboard</button>
 <button id="print" type="button" disabled>Print savings in terminal</button>
 <p class="status" id="status" role="status" aria-live="polite" aria-atomic="true"></p>
 
-<p>Komenda do wklejenia ręcznie:</p>
+<p>Command to paste manually:</p>
 <code id="snippet"></code>
 
 <dl>
-  <dt>Tokeny usunięte</dt>
-  <dd>Kompresja wiadomości plus deferral schematów narzędzi — to, czego headroom nie wysłał do modelu.</dd>
+  <dt>Tokens removed</dt>
+  <dd>Message compression plus tool-schema deferral — what headroom did not send to the model.</dd>
   <dt>Cache</dt>
-  <dd>Osobna pozycja w dashboardzie. To prompt caching providera, nie zasługa kompresji.</dd>
+  <dd>Separate entry in the dashboard. This is the provider's prompt caching, not compression's doing.</dd>
 </dl>
 
 <script>
 'use strict';
-const OPEN_SNIPPET = 'f="${XDG_STATE_HOME:-$HOME/.local/state}/orca-headroom/dashboard.url"; [ -s "$f" ] && orca browser goto --url "$(cat "$f")" || echo "Headroom: dashboard nie dziala - uruchom komende Headroom: Status"';
+const OPEN_SNIPPET = 'f="${XDG_STATE_HOME:-$HOME/.local/state}/orca-headroom/dashboard.url"; [ -s "$f" ] && orca browser goto --url "$(cat "$f")" || echo "Headroom: dashboard not running - run the Headroom: Status command"';
 const PRINT_SNIPPET = 'headroom savings --days 7';
 
 const pending = new Map();
@@ -77,12 +77,12 @@ function setStatus(message) {
 
 function fail(error) {
   if (error && error.message === 'session-lost') {
-    setStatus('Sesja panelu wygasła — zamknij i otwórz panel ponownie.');
+    setStatus('Panel session expired — close and reopen the panel.');
     openButton.disabled = true;
     printButton.disabled = true;
     return;
   }
-  setStatus(error && error.message ? error.message : 'Nie udało się wykonać akcji.');
+  setStatus(error && error.message ? error.message : 'Could not execute action.');
 }
 
 async function loadTerminals() {
@@ -100,7 +100,7 @@ async function loadTerminals() {
     openButton.disabled = !usable;
     printButton.disabled = !usable;
     terminalSelect.disabled = !usable;
-    setStatus(usable ? '' : 'Brak otwartego terminala w tym worktree — otwórz terminal i wróć tutaj.');
+    setStatus(usable ? '' : 'No open terminal in this worktree — open a terminal and come back here.');
   } catch (error) {
     fail(error);
   }
@@ -108,10 +108,10 @@ async function loadTerminals() {
 
 async function sendToTerminal(text) {
   const terminalId = terminalSelect.value;
-  if (!terminalId) return setStatus('Wybierz terminal.');
+  if (!terminalId) return setStatus('Select a terminal.');
   try {
     const result = await call('terminal.sendText', { terminalId, text, enter: true });
-    setStatus(result && result.accepted ? 'Wysłane do terminala.' : 'Terminal odrzucił komendę.');
+    setStatus(result && result.accepted ? 'Sent to terminal.' : 'Terminal rejected command.');
   } catch (error) {
     fail(error);
   }

@@ -323,7 +323,7 @@ test('full script: loadTerminals with null context — disables UI', async () =>
   assert.equal(nodes.get('open').disabled, true);
   assert.equal(nodes.get('print').disabled, true);
   assert.equal(nodes.get('terminal').disabled, true);
-  assert.match(nodes.get('status').textContent, /Brak otwartego terminala/);
+  assert.match(nodes.get('status').textContent, /No open terminal/);
 });
 
 test('full script: loadTerminals with empty terminals array — disables UI', async () => {
@@ -352,7 +352,7 @@ test('full script: loadTerminals with empty terminals array — disables UI', as
   
   assert.equal(nodes.get('open').disabled, true);
   assert.equal(nodes.get('print').disabled, true);
-  assert.match(nodes.get('status').textContent, /Brak otwartego terminala/);
+  assert.match(nodes.get('status').textContent, /No open terminal/);
 });
 
 test('full script: unavailable error through message handler — session-lost state', async () => {
@@ -389,8 +389,8 @@ test('full script: unavailable error through message handler — session-lost st
   
   assert.equal(openButton.disabled, true, 'open button permanently disabled');
   assert.equal(printButton.disabled, true, 'print button permanently disabled');
-  assert.match(status.textContent, /wygasła/, 'status indicates session expired');
-  assert.match(status.textContent, /otwórz panel ponownie/, 'status instructs to reopen panel');
+  assert.match(status.textContent, /expired/, 'status indicates session expired');
+  assert.match(status.textContent, /reopen the panel/, 'status instructs to reopen panel');
 });
 
 test('full script: other error through message handler — does not permanently disable', async () => {
@@ -422,7 +422,7 @@ test('full script: other error through message handler — does not permanently 
   
   // Buttons should not be permanently disabled (only unavailable does that)
   assert.equal(nodes.get('open').disabled, false, 'buttons remain enabled');
-  assert.match(nodes.get('status').textContent, /Too many requests|Nie udało się/, 'error shown in status');
+  assert.match(nodes.get('status').textContent, /Too many requests|Could not execute/, 'error shown in status');
 });
 
 test('full script: sendToTerminal never sends with empty terminalId', async () => {
@@ -445,7 +445,7 @@ test('full script: sendToTerminal never sends with empty terminalId', async () =
   
   const sends = messages.filter(m => m.action === 'terminal.sendText');
   assert.equal(sends.length, 0, 'no terminal.sendText with empty terminalId');
-  assert.match(nodes.get('status').textContent, /Wybierz terminal/);
+  assert.match(nodes.get('status').textContent, /Select a terminal/);
 });
 
 test('fake DOM returns null for non-existent element IDs', () => {
@@ -471,7 +471,7 @@ test('OPEN_SNIPPET uses runtime URL resolution — missing file shows fallback',
     
     const result = spawnSync('/bin/sh', ['-c', `export XDG_STATE_HOME="${tempDir}"; ${snippet}`], { encoding: 'utf8' });
     
-    assert.match(result.stdout + result.stderr, /dashboard nie dziala/, 'must show fallback');
+    assert.match(result.stdout + result.stderr, /dashboard not running/, 'must show fallback');
     assert.match(result.stdout + result.stderr, /Headroom: Status/, 'must suggest Status command');
     assert.equal(result.status, 0, 'snippet must not fail');
   } finally {
@@ -577,6 +577,6 @@ test('status paragraph has ARIA live region semantics', () => {
 });
 
 test('Cache description is complete per spec', () => {
-  assert.match(PANEL, /Osobna pozycja w dashboardzie/, 'must start with required sentence');
-  assert.match(PANEL, /prompt caching providera/, 'must mention prompt caching');
+  assert.match(PANEL, /Separate entry in the dashboard/, 'must start with required sentence');
+  assert.match(PANEL, /prompt caching/, 'must mention prompt caching');
 });

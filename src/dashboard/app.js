@@ -38,10 +38,10 @@ function setBlock(id, visible) {
 }
 
 const BANNERS = {
-  'schema-mismatch': 'Nierozpoznany schemat danych headrooma — pokazuję tylko pola, które rozumiem.',
-  'no-proxy': 'Brak proxy headrooma: dane z 30-dniowego ledgera, bez cache i bez sesji.',
-  'no-data': (headroomDir) => `headroom jeszcze nic nie zapisał w ${headroomDir}. Włącz proxy headrooma (ustaw HEADROOM_PROXY_URL w zmiennych środowiskowych) lub sprawdź ustawienie headroomDir pluginu.`,
-  'proxy-unparsable': 'proxy_savings.json nie dał się sparsować — pokazuję ostatni dobry stan.',
+  'schema-mismatch': 'Unrecognized headroom data schema — showing only the fields I understand.',
+  'no-proxy': 'No headroom proxy: data from 30-day ledger, no cache and no session.',
+  'no-data': (headroomDir) => `headroom has not written anything in ${headroomDir}. Enable the headroom proxy (set HEADROOM_PROXY_URL in environment variables) or check the plugin's headroomDir setting.`,
+  'proxy-unparsable': 'proxy_savings.json could not be parsed — showing the last good state.',
 };
 
 function renderBanners(warnings, headroomDir) {
@@ -101,21 +101,21 @@ function renderHistory(points) {
 function render(snapshot) {
   renderBanners(snapshot.warnings ?? [], snapshot.headroomDir);
   const headlineTokens = tokens(snapshot.headline.tokensRemoved);
-  setText('tokens', snapshot.mode === 'missing' ? 'brak danych' : (headlineTokens ? `${headlineTokens} tokenów usuniętych` : null));
+  setText('tokens', snapshot.mode === 'missing' ? 'no data' : (headlineTokens ? `${headlineTokens} tokens removed` : null));
   const headlinePercent = percent(snapshot.headline.percent);
-  setText('percent', headlinePercent ? `${headlinePercent} wejścia wyciętego` : null);
+  setText('percent', headlinePercent ? `${headlinePercent} of input removed` : null);
   const compressionValue = usd(snapshot.compressionUsd);
-  setText('compression', compressionValue ? `${compressionValue} oszczędności z kompresji (lifetime.compression_savings_usd)` : null);
+  setText('compression', compressionValue ? `${compressionValue} saved by compression (lifetime.compression_savings_usd)` : null);
   const liveTokens = tokens(snapshot.headline.liveTokens);
-  setText('live', snapshot.headline.liveEvents > 0 && liveTokens ? `+${liveTokens} doliczone z ledgera na żywo` : null);
+  setText('live', snapshot.headline.liveEvents > 0 && liveTokens ? `+${liveTokens} added live from the ledger` : null);
 
   const session = snapshot.session;
   setBlock('session-block', Boolean(session && session.tokensSaved !== null));
   if (session && session.tokensSaved !== null) {
-    const parts = [`${tokens(session.tokensSaved)} tokenów`];
-    if (session.requests !== null) parts.push(`${session.requests} requestów`);
+    const parts = [`${tokens(session.tokensSaved)} tokens`];
+    if (session.requests !== null) parts.push(`${session.requests} requests`);
     if (usd(session.compressionUsd)) parts.push(usd(session.compressionUsd));
-    if (session.startedAt) parts.push(`od ${new Date(session.startedAt).toLocaleString()}`);
+    if (session.startedAt) parts.push(`since ${new Date(session.startedAt).toLocaleString()}`);
     setText('session', parts.join(' · '));
   }
 
@@ -123,9 +123,9 @@ function render(snapshot) {
   const hasCache = Boolean(cache && cache.savingsUsd !== null);
   setBlock('cache-block', hasCache);
   if (hasCache) {
-    const parts = [`${usd(cache.savingsUsd)} z prompt caching`];
+    const parts = [`${usd(cache.savingsUsd)} from prompt caching`];
     if (percent(cache.hitRate)) parts.push(`hit rate ${percent(cache.hitRate)}`);
-    if (tokens(cache.readTokens)) parts.push(`${tokens(cache.readTokens)} tokenów z cache`);
+    if (tokens(cache.readTokens)) parts.push(`${tokens(cache.readTokens)} tokens served from cache`);
     setText('cache', parts.join(' · '));
   }
 
@@ -139,7 +139,7 @@ function render(snapshot) {
   const clients = (snapshot.clients ?? []).map((row) => ({
     label: row.client,
     value: row.tokensRemoved,
-    detail: [tokens(row.tokensRemoved), `${row.calls} wywołań`].filter(Boolean).join(' · '),
+    detail: [tokens(row.tokensRemoved), `${row.calls} calls`].filter(Boolean).join(' · '),
   }));
   renderRows('clients', 'clients-block', clients, clients.reduce((sum, row) => sum + row.value, 0));
 
@@ -147,7 +147,7 @@ function render(snapshot) {
 
   const freshness = document.getElementById('freshness');
   if (!snapshot.lastActivityMs) {
-    freshness.textContent = 'brak znacznika czasu';
+    freshness.textContent = 'no timestamp';
   } else {
     const ageMs = Date.now() - snapshot.lastActivityMs;
     const ageMinutes = Math.floor(ageMs / 60_000);
@@ -161,15 +161,15 @@ function render(snapshot) {
       const ageDays = Math.floor(ageHours / 24);
       let ageText;
       if (ageDays > 0) {
-        ageText = `${ageDays} ${ageDays === 1 ? 'dzień' : 'dni'}`;
+        ageText = `${ageDays} ${ageDays === 1 ? 'day' : 'days'}`;
       } else if (ageHours > 0) {
-        ageText = `${ageHours} ${ageHours === 1 ? 'godzinę' : 'godzin'}`;
+        ageText = `${ageHours} ${ageHours === 1 ? 'hour' : 'hours'}`;
       } else {
-        ageText = `${ageMinutes} minut`;
+        ageText = `${ageMinutes} minutes`;
       }
-      freshness.textContent = `dane nieaktualne, ostatni zapis ${ageText} temu (${dateStr !== today ? dateStr + ' ' : ''}${time})`;
+      freshness.textContent = `data is stale, last written ${ageText} ago (${dateStr !== today ? dateStr + ' ' : ''}${time})`;
     } else {
-      freshness.textContent = `dane z ${dateStr !== today ? dateStr + ' ' : ''}${time}${ageMinutes > 0 ? ` (${ageMinutes} min temu)` : ''}`;
+      freshness.textContent = `data from ${dateStr !== today ? dateStr + ' ' : ''}${time}${ageMinutes > 0 ? ` (${ageMinutes} min ago)` : ''}`;
     }
   }
 }
@@ -200,6 +200,6 @@ stream.addEventListener('message', (event) => {
   try {
     render(JSON.parse(event.data));
   } catch {
-    // pojedyncza uszkodzona ramka nie może zabić widoku
+    // single corrupted frame must not kill the view
   }
 });
