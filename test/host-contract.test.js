@@ -116,9 +116,8 @@ exit 0
       const dashboardUrlPath = harness.dashboardUrlPath();
       const dashboardUrl = readFileSync(dashboardUrlPath, 'utf8').trim();
       
-      // Assert argv contains "browser goto --url <dashboardUrl>"
-      assert.ok(markerContent.includes('ARGV: browser goto --url'), 'CLI should receive browser goto --url command');
-      assert.ok(markerContent.includes(dashboardUrl), `CLI should receive dashboard URL: ${dashboardUrl}`);
+      // Assert argv is exactly "browser goto --url <dashboardUrl>"
+      assert.ok(markerContent.includes(`ARGV: browser goto --url ${dashboardUrl}`), `CLI should receive exact command sequence: browser goto --url ${dashboardUrl}`);
       
       // Assert cwd equals the worktree path
       assert.ok(markerContent.includes(`CWD: ${tempWorktreeDir}`), `CLI should be invoked in worktree cwd: ${tempWorktreeDir}`);
