@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, relative } from 'node:path';
 
 export const MAX_SSE_CLIENTS = 8;
 
@@ -16,22 +16,25 @@ export function createToken() {
 }
 
 export function createDashboardServer({ token, dashboardDir, getSnapshot, host = '127.0.0.1', port = 0 }) {
+  if (host !== '127.0.0.1') throw new Error('dashboard server must bind 127.0.0.1 exclusively');
   const prefix = `/d/${token}`;
   const clients = new Set();
   let boundPort = null;
 
   const send = (res, status, type, body) => {
-    res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+    res.writeHead(status, { 'content-type': type });
     res.end(body);
   };
 
-  const serveAsset = async (res, relative) => {
-    const safe = normalize(relative).replace(/^(\.\.[/\\])+/, '');
-    const path = join(dashboardDir, safe);
-    if (!path.startsWith(dashboardDir)) return send(res, 404, 'text/plain; charset=utf-8', 'not found');
+  const serveAsset = async (res, requestPath) => {
+    const safe = normalize(requestPath).replace(/^(\.\.[/\\])+/, '');
+    const candidate = join(dashboardDir, safe);
     try {
-      const body = await readFile(path);
-      return send(res, 200, CONTENT_TYPES[extname(path)] ?? 'application/octet-stream', body);
+      const [canonicalRoot, canonicalCandidate] = await Promise.all([realpath(dashboardDir), realpath(candidate)]);
+      const rel = relative(canonicalRoot, canonicalCandidate);
+      if (rel.startsWith('..')) return send(res, 404, 'text/plain; charset=utf-8', 'not found');
+      const body = await readFile(canonicalCandidate);
+      return send(res, 200, CONTENT_TYPES[extname(canonicalCandidate)] ?? 'application/octet-stream', body);
     } catch {
       return send(res, 404, 'text/plain; charset=utf-8', 'not found');
     }
@@ -39,15 +42,20 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
 
   const openStream = async (req, res) => {
     if (clients.size >= MAX_SSE_CLIENTS) return send(res, 503, 'text/plain; charset=utf-8', 'too many dashboard clients');
+    let snapshot;
+    try {
+      snapshot = await getSnapshot();
+    } catch (err) {
+      return send(res, 500, 'text/plain; charset=utf-8', 'snapshot error');
+    }
+    const frame = `data: ${JSON.stringify(snapshot)}\n\n`;
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-store',
       connection: 'keep-alive',
     });
     clients.add(res);
     req.on('close', () => clients.delete(res));
-    const snapshot = await getSnapshot();
-    res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
+    res.write(frame);
   };
 
   const server = createServer((req, res) => {

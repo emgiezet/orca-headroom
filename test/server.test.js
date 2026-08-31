@@ -1,10 +1,12 @@
 // test/server.test.js
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, symlinkSync, unlinkSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { buildProxyView, mergeSnapshot } from '../src/sources.js';
-import { createDashboardServer, createToken } from '../src/server.js';
+import { createDashboardServer, createToken, MAX_SSE_CLIENTS } from '../src/server.js';
 
 const PROXY = JSON.parse(readFileSync(new URL('./fixtures/proxy_savings.json', import.meta.url), 'utf8'));
 const SNAPSHOT = mergeSnapshot({ proxy: buildProxyView(PROXY), events: [], now: 0 });
@@ -63,13 +65,69 @@ test('broadcast dolatuje do klienta SSE', async () => {
 });
 
 test('nadmiarowi klienci SSE są odrzucani z 503', async () => {
-  await withServer(async ({ token, port }) => {
+  await withServer(async ({ server, token, port }) => {
     const readers = [];
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < MAX_SSE_CLIENTS; i += 1) {
       const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'text/event-stream');
       readers.push(response.body.getReader());
     }
+    assert.equal(server.clientCount(), MAX_SSE_CLIENTS);
     assert.equal((await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`)).status, 503);
     await Promise.all(readers.map((reader) => reader.cancel()));
+    // allow close handlers to fire
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(server.clientCount(), 0);
+    // confirm new stream can connect
+    const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+    assert.equal(response.status, 200);
+    await response.body.getReader().cancel();
   });
+});
+
+test('host inny niż 127.0.0.1 jest odrzucany', () => {
+  const token = createToken();
+  assert.throws(
+    () => createDashboardServer({ token, dashboardDir: DASHBOARD_DIR, getSnapshot: async () => SNAPSHOT, host: '0.0.0.0' }),
+    /127\.0\.0\.1 exclusively/
+  );
+});
+
+test('symlinki poza dashboardDir są odrzucane', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'dashboard-'));
+  const externalFile = join(tmpDir, 'secret.txt');
+  writeFileSync(externalFile, 'secret data', 'utf8');
+  const dashboardWithSymlink = mkdtempSync(join(tmpdir(), 'dash-'));
+  const symlinkPath = join(dashboardWithSymlink, 'index.html');
+  symlinkSync(externalFile, symlinkPath);
+
+  const token = createToken();
+  const server = createDashboardServer({ token, dashboardDir: dashboardWithSymlink, getSnapshot: async () => SNAPSHOT });
+  const { port } = await server.listen();
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/d/${token}/`);
+    assert.equal(response.status, 404);
+  } finally {
+    await server.close();
+    unlinkSync(symlinkPath);
+    unlinkSync(externalFile);
+  }
+});
+
+test('błąd getSnapshot zamyka stream SSE i nie liczy klienta', async () => {
+  const token = createToken();
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => { throw new Error('snapshot failed'); },
+  });
+  const { port } = await server.listen();
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+    assert.equal(response.status, 500);
+    assert.equal(server.clientCount(), 0);
+  } finally {
+    await server.close();
+  }
 });
