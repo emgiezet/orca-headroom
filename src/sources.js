@@ -79,37 +79,53 @@ export function buildProxyView(data) {
   if (schemaVersion !== SUPPORTED_SCHEMA_VERSION) warnings.push('schema-mismatch');
 
   const lifetime = data?.lifetime ?? {};
-  const rows = data?.by_model && typeof data.by_model === 'object' ? data.by_model : {};
+  // Distinguish absent/invalid by_model from genuinely empty object
+  const byModelPresent = data?.by_model && typeof data.by_model === 'object';
+  const rows = byModelPresent ? data.by_model : null;
 
-  let toolTotal = 0;
+  let toolTotal = null;
   const models = [];
-  for (const [model, row] of Object.entries(rows)) {
-    const tool = num(row?.tool_tokens_saved);
-    const message = num(row?.tokens_saved);
-    const inputTokens = num(row?.total_input_tokens);
-    // tokensRemoved is null only when BOTH tool and message are unknown
-    const tokensRemoved = tool === null && message === null ? null : (tool ?? 0) + (message ?? 0);
-    if (tool !== null) toolTotal += tool;
-    if (tokensRemoved === null || tokensRemoved <= 0) continue;
-    models.push({
-      model,
-      tokensRemoved,
-      inputTokens,
-      percent: share(tokensRemoved, inputTokens),
-      compressionUsd: num(row?.compression_savings_usd),
-    });
+  if (rows !== null) {
+    toolTotal = 0;
+    let allModelsHaveToolData = true;
+    for (const [model, row] of Object.entries(rows)) {
+      const tool = num(row?.tool_tokens_saved);
+      const message = num(row?.tokens_saved);
+      const inputTokens = num(row?.total_input_tokens);
+      // Track if any model is missing tool data
+      if (tool === null) allModelsHaveToolData = false;
+      // tokensRemoved is null only when BOTH tool and message are unknown
+      const tokensRemoved = tool === null && message === null ? null : (tool ?? 0) + (message ?? 0);
+      if (tool !== null) toolTotal += tool;
+      // Hide row if we cannot render it
+      if (tokensRemoved === null && inputTokens === null) continue;
+      if (tokensRemoved === null || tokensRemoved <= 0) continue;
+      models.push({
+        model,
+        tokensRemoved,
+        inputTokens,
+        percent: share(tokensRemoved, inputTokens),
+        compressionUsd: num(row?.compression_savings_usd),
+      });
+    }
+    models.sort((left, right) => right.tokensRemoved - left.tokensRemoved);
+    // If any model is missing tool_tokens_saved, the tool total is incomplete
+    if (!allModelsHaveToolData) toolTotal = null;
   }
-  models.sort((left, right) => right.tokensRemoved - left.tokensRemoved);
 
   const prefixCache = data?.lifetime_metrics?.prefix_cache ?? {};
   const cacheRequests = num(prefixCache.requests);
   const cacheHits = num(prefixCache.hit_requests);
   const session = data?.display_session ?? null;
 
+  // Headline requires complete data: both lifetime.tokens_saved and the full tool sum
+  const lifetimeTokensSaved = num(lifetime.tokens_saved);
+  const headlineTokensRemoved = lifetimeTokensSaved === null || toolTotal === null ? null : lifetimeTokensSaved + toolTotal;
+
   return {
     schemaVersion,
     warnings,
-    tokensRemoved: num(lifetime.tokens_saved) === null ? null : num(lifetime.tokens_saved) + toolTotal,
+    tokensRemoved: headlineTokensRemoved,
     inputTokens: num(lifetime.total_input_tokens),
     compressionUsd: num(lifetime.compression_savings_usd),
     cache: {
@@ -205,6 +221,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
         lastActivityMs: null,
         fileMtimeMs,
         generatedAt: now,
+        _rawProxyView: null,
       };
     }
     const ledger = aggregateLedger(events, { now });
@@ -228,6 +245,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
       lastActivityMs: ledger.events.length > 0 ? ledger.events.reduce((max, e) => Math.max(max, e.ts), -Infinity) : null,
       fileMtimeMs,
       generatedAt: now,
+      _rawProxyView: null,
     };
   }
 
@@ -258,21 +276,36 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
     lastActivityMs: fresh.length > 0 ? fresh.reduce((max, e) => Math.max(max, e.ts), proxy.lastActivityMs ?? -Infinity) : proxy.lastActivityMs,
     fileMtimeMs,
     generatedAt: now,
+    _rawProxyView: proxy,
   };
 }
 
 async function readTextIfPresent(path) {
   try {
     return await readFile(path, 'utf8');
-  } catch {
-    return null;
+  } catch (error) {
+    // Only treat ENOENT and ENOTDIR as absence; propagate other read failures
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
   }
 }
 
-export async function readSnapshot({ dir, now = Date.now() }) {
+export async function readSnapshot({ dir, previousSnapshot = null, now = Date.now() }) {
   const proxyPath = join(dir, PROXY_FILE);
   const ledgerPath = join(dir, LEDGER_FILE);
-  const [proxyText, ledgerText] = await Promise.all([readTextIfPresent(proxyPath), readTextIfPresent(ledgerPath)]);
+  
+  // Extract previous proxy view if available
+  const previousProxy = previousSnapshot?._rawProxyView ?? null;
+  
+  let proxyText = null;
+  let proxyReadError = null;
+  try {
+    proxyText = await readTextIfPresent(proxyPath);
+  } catch (error) {
+    proxyReadError = error;
+  }
+
+  const ledgerText = await readTextIfPresent(ledgerPath);
 
   let fileMtimeMs = null;
   try {
@@ -282,16 +315,28 @@ export async function readSnapshot({ dir, now = Date.now() }) {
   }
 
   let proxy = null;
+  let parseError = false;
   if (proxyText !== null) {
     try {
       proxy = buildProxyView(JSON.parse(proxyText));
     } catch {
+      parseError = true;
       proxy = null;
     }
   }
 
+  // On parse or read failure, retain the previous good proxy and attach warning
+  if ((parseError || proxyReadError) && previousProxy !== null) {
+    proxy = previousProxy;
+  }
+
   const events = ledgerText === null ? [] : parseLedger(ledgerText);
   const snapshot = mergeSnapshot({ proxy, events, now, fileMtimeMs });
-  if (proxyText !== null && proxy === null) snapshot.warnings = [...snapshot.warnings, 'proxy-unparsable'];
+  
+  // Attach proxy-unparsable warning if parse failed or read failed (and we had a previous proxy)
+  if ((parseError || proxyReadError) && previousProxy !== null) {
+    snapshot.warnings = [...snapshot.warnings, 'proxy-unparsable'];
+  }
+  
   return snapshot;
 }

@@ -1,3 +1,6 @@
+// Stale data threshold: 2 hours (see README)
+const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+
 const UNITS = [
   { limit: 1e9, suffix: ' B', digits: 2 },
   { limit: 1e6, suffix: ' M', digits: 2 },
@@ -37,7 +40,7 @@ function setBlock(id, visible) {
 const BANNERS = {
   'schema-mismatch': 'Nierozpoznany schemat danych headrooma — pokazuję tylko pola, które rozumiem.',
   'no-proxy': 'Brak proxy headrooma: dane z 30-dniowego ledgera, bez cache i bez sesji.',
-  'no-data': 'headroom jeszcze nic nie zapisał.',
+  'no-data': 'headroom jeszcze nic nie zapisał. Włącz proxy headrooma (ustaw HEADROOM_PROXY_URL w zmiennych środowiskowych) lub sprawdź ustawienie headroomDir pluginu.',
   'proxy-unparsable': 'proxy_savings.json nie dał się sparsować — pokazuję ostatni dobry stan.',
 };
 
@@ -140,9 +143,32 @@ function render(snapshot) {
   renderHistory(snapshot.history ?? []);
 
   const freshness = document.getElementById('freshness');
-  freshness.textContent = snapshot.lastActivityMs
-    ? `dane z ${new Date(snapshot.lastActivityMs).toLocaleTimeString()}`
-    : 'brak znacznika czasu';
+  if (!snapshot.lastActivityMs) {
+    freshness.textContent = 'brak znacznika czasu';
+  } else {
+    const ageMs = Date.now() - snapshot.lastActivityMs;
+    const ageMinutes = Math.floor(ageMs / 60_000);
+    const date = new Date(snapshot.lastActivityMs);
+    const time = date.toLocaleTimeString();
+    const dateStr = date.toLocaleDateString();
+    const today = new Date().toLocaleDateString();
+    
+    if (ageMs > STALE_THRESHOLD_MS) {
+      const ageHours = Math.floor(ageMinutes / 60);
+      const ageDays = Math.floor(ageHours / 24);
+      let ageText;
+      if (ageDays > 0) {
+        ageText = `${ageDays} ${ageDays === 1 ? 'dzień' : 'dni'}`;
+      } else if (ageHours > 0) {
+        ageText = `${ageHours} ${ageHours === 1 ? 'godzinę' : 'godzin'}`;
+      } else {
+        ageText = `${ageMinutes} minut`;
+      }
+      freshness.textContent = `dane nieaktualne, ostatni zapis ${ageText} temu (${dateStr !== today ? dateStr + ' ' : ''}${time})`;
+    } else {
+      freshness.textContent = `dane z ${dateStr !== today ? dateStr + ' ' : ''}${time}${ageMinutes > 0 ? ` (${ageMinutes} min temu)` : ''}`;
+    }
+  }
 }
 
 const DENSITY_KEY = 'orca-headroom-density';

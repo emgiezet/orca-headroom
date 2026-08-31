@@ -30,8 +30,12 @@ export default async function activate(context) {
   let lastError = null;
   let snapshot = await readSnapshot({ dir: settings.headroomDir }).catch((error) => {
     lastError = error.message;
+    log(`initial snapshot failed: ${error.message}`);
     return null;
   });
+
+  // Track whether we've shown the one-time activation notification
+  let hasShownActivationNotification = false;
 
   const readStorage = async (key) => {
     const result = await hostCall('storage.get', { key }).catch(() => ({ value: undefined }));
@@ -170,7 +174,7 @@ export default async function activate(context) {
 
   const refresh = async () => {
     try {
-      snapshot = await readSnapshot({ dir: settings.headroomDir });
+      snapshot = await readSnapshot({ dir: settings.headroomDir, previousSnapshot: snapshot });
       lastError = null;
       activeServer.broadcast(snapshot);
     } catch (error) {
@@ -191,6 +195,16 @@ export default async function activate(context) {
   const keepalive = startKeepalive({ hostCall, seconds: settings.keepaliveSeconds, log });
 
   const notify = (payload) => hostCall('notifications.show', payload).catch((error) => log(`notification failed: ${error.message}`));
+
+  // Emit exactly ONE activation notification when data is missing
+  if (snapshot?.mode === 'missing' && !hasShownActivationNotification) {
+    hasShownActivationNotification = true;
+    notify({
+      type: 'info',
+      title: 'Headroom: brak danych',
+      body: `headroom jeszcze nic nie zapisał w ${settings.headroomDir}. Włącz proxy headrooma lub sprawdź ustawienie headroomDir.`,
+    }).catch(() => {});
+  }
 
   const pickWorktreeCwd = async () => {
     const stored = await readStorage(STORAGE_WORKTREES);

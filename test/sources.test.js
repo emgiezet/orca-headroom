@@ -274,3 +274,124 @@ test('merged snapshot preserves null proxy totals when no fresh events', () => {
   assert.equal(snapshot.headline.liveTokens, 0); // genuine count of nothing
   assert.equal(snapshot.headline.liveEvents, 0); // genuine count of nothing
 });
+
+test('Important 1 — missing by_model yields null headline', () => {
+  const lifetime = { ...PROXY.lifetime };
+  const view = buildProxyView({ ...PROXY, by_model: undefined });
+  assert.equal(view.tokensRemoved, null, 'absent by_model must yield null headline');
+  assert.equal(view.models.length, 0, 'no model rows when by_model absent');
+});
+
+test('Important 1 — invalid by_model (non-object) yields null headline', () => {
+  const view = buildProxyView({ ...PROXY, by_model: 'invalid' });
+  assert.equal(view.tokensRemoved, null, 'invalid by_model must yield null headline');
+  assert.equal(view.models.length, 0, 'no model rows when by_model invalid');
+});
+
+test('Important 1 — missing tool_tokens_saved in one model hides that model', () => {
+  const byModel = { ...PROXY.by_model };
+  delete byModel['claude-opus-5'].tool_tokens_saved;
+  delete byModel['claude-opus-5'].tokens_saved;
+  const view = buildProxyView({ ...PROXY, by_model: byModel });
+  // Headline should still be null because we cannot sum the tool total
+  assert.equal(view.tokensRemoved, null, 'incomplete by_model must yield null headline');
+  const modelNames = view.models.map((m) => m.model);
+  assert.equal(modelNames.includes('claude-opus-5'), false, 'model with missing data must be hidden');
+});
+
+test('Important 1 — empty by_model object yields valid headline from lifetime alone', () => {
+  const view = buildProxyView({ ...PROXY, by_model: {} });
+  assert.equal(view.tokensRemoved, PROXY.lifetime.tokens_saved, 'empty by_model (toolTotal=0) yields lifetime.tokens_saved');
+  assert.equal(view.models.length, 0, 'empty by_model yields no model rows');
+});
+
+test('Important 2 — corrupt JSON retains previous proxy and adds warning', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { readSnapshot } = await import('../src/sources.js');
+  
+  const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
+  try {
+    // Write valid proxy
+    writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
+    const first = await readSnapshot({ dir });
+    assert.equal(first.mode, 'proxy');
+    assert.equal(first.headline.tokensRemoved, 3575592);
+    assert.deepEqual(first.warnings, []);
+    // Corrupt it
+    writeFileSync(join(dir, 'proxy_savings.json'), '{invalid json');
+    const second = await readSnapshot({ dir, previousSnapshot: first });
+    assert.equal(second.mode, 'proxy', 'mode should stay proxy');
+    assert.equal(second.headline.tokensRemoved, 3575592, 'values should be retained');
+    assert.ok(second.warnings.includes('proxy-unparsable'), 'warning should be added');
+    
+    // Fix it
+    writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
+    const third = await readSnapshot({ dir, previousSnapshot: second });
+    assert.equal(third.mode, 'proxy');
+    assert.equal(third.headline.tokensRemoved, 3575592);
+    assert.ok(!third.warnings.includes('proxy-unparsable'), 'warning should be cleared');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Important 2 — read error retains previous proxy and adds warning', async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { readSnapshot } = await import('../src/sources.js');
+  
+  const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
+  try {
+    // Write valid proxy
+    writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
+    const first = await readSnapshot({ dir });
+    assert.equal(first.mode, 'proxy');
+    assert.equal(first.headline.tokensRemoved, 3575592);
+    
+    // Make unreadable (chmod 000)
+    const proxyPath = join(dir, 'proxy_savings.json');
+    chmodSync(proxyPath, 0o000);
+    const second = await readSnapshot({ dir, previousSnapshot: first });
+    assert.equal(second.mode, 'proxy', 'mode should stay proxy');
+    assert.equal(second.headline.tokensRemoved, 3575592, 'values should be retained');
+    assert.ok(second.warnings.includes('proxy-unparsable'), 'warning should be added');
+    
+    // Fix it
+    chmodSync(proxyPath, 0o644);
+    const third = await readSnapshot({ dir, previousSnapshot: second });
+    assert.equal(third.mode, 'proxy');
+    assert.ok(!third.warnings.includes('proxy-unparsable'), 'warning should be cleared');
+  } finally {
+    // Restore permissions before cleanup
+    try {
+      chmodSync(join(dir, 'proxy_savings.json'), 0o644);
+    } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Important 2 — ENOENT does not retain previous proxy', async () => {
+  const { mkdtempSync, writeFileSync, unlinkSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { readSnapshot } = await import('../src/sources.js');
+  
+  const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
+  try {
+    // Write valid proxy
+    writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
+    const first = await readSnapshot({ dir });
+    assert.equal(first.mode, 'proxy');
+    
+    // Delete it
+    unlinkSync(join(dir, 'proxy_savings.json'));
+    const second = await readSnapshot({ dir, previousSnapshot: first });
+    assert.equal(second.mode, 'missing', 'should switch to missing mode when file is absent');
+    assert.ok(!second.warnings.includes('proxy-unparsable'), 'no unparsable warning for missing file');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
