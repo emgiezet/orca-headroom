@@ -225,7 +225,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
       models: ledger.models,
       clients: ledger.clients,
       history: hourlyHistory(ledger.events),
-      lastActivityMs: ledger.events.length > 0 ? Math.max(...ledger.events.map((e) => e.ts)) : null,
+      lastActivityMs: ledger.events.length > 0 ? ledger.events.reduce((max, e) => Math.max(max, e.ts), -Infinity) : null,
       fileMtimeMs,
       generatedAt: now,
     };
@@ -235,8 +235,8 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
   const liveTokens = fresh.reduce((sum, event) => sum + event.saved, 0);
   const liveInput = fresh.reduce((sum, event) => sum + event.after, 0);
   const liveUsd = fresh.reduce((sum, event) => sum + event.costUsd, 0);
-  const tokensRemoved = proxy.tokensRemoved + liveTokens;
-  const inputTokens = proxy.inputTokens + liveInput;
+  const tokensRemoved = proxy.tokensRemoved === null ? null : proxy.tokensRemoved + liveTokens;
+  const inputTokens = proxy.inputTokens === null ? null : proxy.inputTokens + liveInput;
 
   return {
     mode: 'proxy',
@@ -255,7 +255,7 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
     models: proxy.models,
     clients: aggregateClients(events),
     history: proxy.history,
-    lastActivityMs: fresh.length > 0 ? Math.max(...fresh.map((e) => e.ts)) : proxy.lastActivityMs,
+    lastActivityMs: fresh.length > 0 ? fresh.reduce((max, e) => Math.max(max, e.ts), proxy.lastActivityMs ?? -Infinity) : proxy.lastActivityMs,
     fileMtimeMs,
     generatedAt: now,
   };

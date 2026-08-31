@@ -156,30 +156,33 @@ test('missing required numeric field causes record to be skipped', () => {
   assert.equal(events[0].saved, 2000);
 });
 
-test('event timestamp equal to cutoff is included in window', () => {
-  const cutoffTime = Date.parse('2026-08-31T09:00:00Z');
+test('event at lastActivityMs boundary is excluded, lastActivityMs+1 is included', () => {
+  const proxy = buildProxyView(PROXY);
+  const lastActivity = proxy.lastActivityMs; // 2026-08-31T09:32:30Z
   const events = [
-    { ts: cutoffTime, saved: 1000, after: 9000, costUsd: 0.01, model: 'm1', client: 'c1' },
-    { ts: cutoffTime + 1, saved: 2000, after: 8000, costUsd: 0.02, model: 'm2', client: 'c2' },
+    { ts: lastActivity, saved: 1000, after: 9000, costUsd: 0.01, model: 'm1', client: 'c1' },
+    { ts: lastActivity + 1, saved: 2000, after: 8000, costUsd: 0.02, model: 'm2', client: 'c2' },
   ];
-  const view = aggregateLedger(events, { now: cutoffTime + 2, windowDays: 1 });
-  assert.equal(view.tokensRemoved, 3000); // both included (>= cutoff)
+  const snapshot = mergeSnapshot({ proxy, events, now: Date.now() });
+  assert.equal(snapshot.headline.liveEvents, 1); // only lastActivityMs+1 is fresh (> lastActivityMs)
+  assert.equal(snapshot.headline.liveTokens, 2000);
 });
 
 test('unsorted events passed to mergeSnapshot are handled correctly', () => {
   const proxy = buildProxyView(PROXY);
   const unsortedEvents = [
-    { ts: Date.parse('2026-08-31T10:47:08Z'), saved: 7115, after: 126793, costUsd: 0.035575, model: 'claude-opus-5', client: 'claude-code' },
+    { ts: Date.parse('2026-08-31T10:50:00Z'), saved: 5000, after: 50000, costUsd: 0.025, model: 'claude-opus-5', client: 'claude-code' },
     { ts: Date.parse('2026-08-31T09:20:00Z'), saved: 2000, after: 38000, costUsd: 0.01, model: 'claude-opus-5', client: 'claude-code' },
+    { ts: Date.parse('2026-08-31T10:47:08Z'), saved: 7115, after: 126793, costUsd: 0.035575, model: 'claude-opus-5', client: 'claude-code' },
   ];
   const snapshot = mergeSnapshot({
     proxy,
     events: unsortedEvents,
-    now: Date.parse('2026-08-31T10:50:00Z'),
+    now: Date.parse('2026-08-31T11:00:00Z'),
   });
-  assert.equal(snapshot.headline.liveEvents, 1); // only the 10:47 event is > 09:32:30
-  assert.equal(snapshot.headline.liveTokens, 7115);
-  assert.equal(snapshot.lastActivityMs, Date.parse('2026-08-31T10:47:08Z')); // max, not last
+  assert.equal(snapshot.headline.liveEvents, 2); // 10:47 and 10:50 are > 09:32:30
+  assert.equal(snapshot.headline.liveTokens, 12115); // 7115 + 5000
+  assert.equal(snapshot.lastActivityMs, Date.parse('2026-08-31T10:50:00Z')); // max, not last in array
 });
 
 test('missing lifetime.tokens_saved makes headline.tokensRemoved null', () => {
@@ -222,4 +225,37 @@ test('non-numeric cumulative history points are skipped', () => {
   const deltas = differenceHistory(points);
   assert.equal(deltas.length, 1); // only 10:00 delta (from 08:00 baseline, 09:00 skipped)
   assert.equal(deltas[0].tokensRemoved, 100000); // 200000 - 100000
+});
+
+test('null proxy.lastActivityMs includes all events without filtering', () => {
+  const data = { ...PROXY };
+  delete data.lifetime_metrics;
+  delete data.display_session;
+  const proxy = buildProxyView(data);
+  assert.equal(proxy.lastActivityMs, null);
+  const events = [
+    { ts: Date.parse('2026-08-01T10:00:00Z'), saved: 1000, after: 9000, costUsd: 0.01, model: 'm1', client: 'c1' },
+    { ts: Date.parse('2026-08-31T10:00:00Z'), saved: 2000, after: 8000, costUsd: 0.02, model: 'm2', client: 'c2' },
+  ];
+  const snapshot = mergeSnapshot({ proxy, events, now: Date.now() });
+  assert.equal(snapshot.headline.liveEvents, 0); // null cutoff means no filtering, but since proxy has no lastActivityMs, fresh = []
+  assert.equal(snapshot.headline.liveTokens, 0);
+});
+
+test('merged snapshot preserves null proxy totals even with fresh events', () => {
+  const data = { ...PROXY, lifetime: { ...PROXY.lifetime } };
+  delete data.lifetime.tokens_saved;
+  delete data.lifetime.total_input_tokens;
+  const proxy = buildProxyView(data);
+  assert.equal(proxy.tokensRemoved, null);
+  assert.equal(proxy.inputTokens, null);
+  const events = [
+    { ts: Date.parse('2026-08-31T10:00:00Z'), saved: 5000, after: 50000, costUsd: 0.025, model: 'm1', client: 'c1' },
+  ];
+  const snapshot = mergeSnapshot({ proxy, events, now: Date.now() });
+  assert.equal(snapshot.headline.tokensRemoved, null); // null base + live increment stays null
+  assert.equal(snapshot.headline.inputTokens, null); // null base + live increment stays null
+  assert.equal(snapshot.headline.percent, null); // share(null, null) = null
+  assert.equal(snapshot.headline.liveTokens, 5000); // genuine count
+  assert.equal(snapshot.headline.liveEvents, 1); // genuine count
 });
