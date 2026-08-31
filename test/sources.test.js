@@ -259,3 +259,18 @@ test('merged snapshot preserves null proxy totals even with fresh events', () =>
   assert.equal(snapshot.headline.liveTokens, 5000); // genuine count
   assert.equal(snapshot.headline.liveEvents, 1); // genuine count
 });
+
+test('merged snapshot preserves null proxy totals when no fresh events', () => {
+  const data = { ...PROXY, lifetime: { ...PROXY.lifetime } };
+  delete data.lifetime.tokens_saved;
+  delete data.lifetime.total_input_tokens;
+  const proxy = buildProxyView(data);
+  assert.equal(proxy.tokensRemoved, null);
+  assert.equal(proxy.inputTokens, null);
+  const snapshot = mergeSnapshot({ proxy, events: [], now: Date.now() });
+  assert.equal(snapshot.headline.tokensRemoved, null); // null base + zero increment stays null
+  assert.equal(snapshot.headline.inputTokens, null); // null base + zero increment stays null
+  assert.equal(snapshot.headline.percent, null); // share(null, null) = null
+  assert.equal(snapshot.headline.liveTokens, 0); // genuine count of nothing
+  assert.equal(snapshot.headline.liveEvents, 0); // genuine count of nothing
+});
