@@ -1,0 +1,114 @@
+# orca-headroom
+
+Savings dashboard for the [headroom](https://github.com/dimfeld/headroom) AI proxy, built as an [Orca](https://orca.dev) plugin.
+
+Headroom compresses tool schemas and removes redundant context from messages before they reach the model. This plugin reads headroom's own state files (`~/.headroom/proxy_savings.json` and `savings_events.jsonl`), serves a live dashboard on a loopback socket, and opens it in Orca's embedded browser. It never writes to headroom's state.
+
+## What it shows
+
+The dashboard displays:
+
+- **Tokens removed** — message compression plus tool schema deferrals. Calculated as `lifetime.tokens_saved` + Σ `by_model[*].tool_tokens_saved` from `proxy_savings.json` (schema version 5), topped up by events in `savings_events.jsonl` whose timestamp is newer than `lifetime_metrics.last_activity_at`.
+- **Compression savings** — dollars saved by removing tokens. From `lifetime.compression_savings_usd`. **Not** from `lifetime_metrics.cost.compression_savings_usd`, which reports roughly 8× less.
+- **Cache savings** — dollars saved by the provider's prompt caching. From `lifetime.cache_savings_usd`. This is a separate line in the dashboard labelled as the provider's feature, not compression.
+- **Session block** — requests, tokens saved, and dollars for the current 60-minute window. Resets when headroom's session boundary moves.
+- **Per-model bars** — tokens removed and share of input per model, sorted by removal count.
+- **Per-client table** — calls and tokens removed per `client_id` from the ledger.
+- **History sparkline** — hourly token removal deltas for the last 24 hours.
+
+Compact mode collapses everything except the session block. Numbers update live via server-sent events when headroom writes to either file.
+
+## Requirements
+
+- Orca **≥ 1.4.192** (the version that ships `pluginApi: 1`).
+- [headroom](https://github.com/dimfeld/headroom) writing to `~/.headroom` (or a custom directory set in plugin settings).
+- Orca's plugin system enabled in **Settings → Plugins**.
+
+## Install
+
+Orca installs plugins from a local path, a Git URL or its marketplace. For this checkout:
+
+1. Orca → **Settings → Plugins → Install from local path**
+2. Point it at this directory (the one containing `orca-plugin.json`).
+3. Approve the consent prompt. It lists exactly six capabilities:
+
+   | Capability | Why it is needed |
+   | --- | --- |
+   | `workspace:read` | Picks a worktree's current working directory as the fallback `cwd` for `orca browser goto` |
+   | `terminal:send` | The "Print savings in terminal" panel button writes `headroom savings` to a selected terminal |
+   | `notifications:show` | Command results and integration status |
+   | `settings:own` | Reads this plugin's own settings (headroom directory, poll interval, keepalive, port, CLI path) |
+   | `storage` | Persists the dashboard URL and the map of worktree id → path for `cwd` selection |
+   | `events:subscribe` | Learns worktree paths from `worktree.created`; cleans storage on `worktree.removed` |
+
+   **The worker is trusted Node code that listens on a loopback socket** (`127.0.0.1`). Host API v0 has no `net:listen` or `process:exec` capability to scope that with, so the plugin runs as trusted code. The server rejects `host: '0.0.0.0'` outright, rate-limits SSE clients to 30 per 10 seconds, and returns 404 for symlinked assets pointing outside the dashboard directory. The dashboard URL includes a 32-byte hex token required for every request.
+
+## Commands
+
+Run from Orca's command palette:
+
+| Command | Effect |
+| --- | --- |
+| `Headroom: Open savings dashboard` | Opens the dashboard in Orca's embedded browser; starts server if needed, retries port ± 1 on conflict |
+| `Headroom: Show savings summary` | Notification with tokens removed, compression dollars, cache dollars |
+| `Headroom: Show integration status` | headroom directory, server status, port, last error, data age, schema version |
+
+## Panel
+
+The **Headroom Savings** panel in Orca's sidebar offers:
+
+- A terminal picker and an **Open dashboard** button (same as the command).
+- A **Print savings in terminal** button that writes `headroom savings` to the selected terminal. **This invokes headroom's own read path, which may compact its ledger during the read** — the plugin itself never writes to `~/.headroom`.
+
+The panel shows no numbers. Host API v1 has no worker → panel channel, so the panel is a launcher and cannot display data. The numbers live in the dashboard.
+
+## Settings
+
+| Setting | Default | Meaning | Clamps |
+| --- | --- | --- | --- |
+| `headroomDir` | `~/.headroom` | Directory containing `proxy_savings.json` and `savings_events.jsonl` | — |
+| `pollSeconds` | `5` | Filesystem polling interval when native watch fails | 1–60 |
+| `keepaliveSeconds` | `120` | Interval for `settings.get` calls to prevent worker reaping | 30–240 |
+| `orcaCliPath` | `""` | Absolute path to the `orca` CLI; empty means discover it in `PATH` or `~/.config/orca/linux-orca-cli-shim/orca` | — |
+| `port` | `0` | Fixed port for the dashboard server; 0 means pick one | 0 or 1–65535 |
+| `debug` | `false` | Verbose logging through Orca's plugin log | — |
+
+### Keepalive
+
+The plugin calls `settings.get` every `keepaliveSeconds` (default 120) because Orca's host reaps a worker after 300 seconds of no worker-initiated host call. This is a deliberate cost: without it the worker would be killed, the file watchers would stop, and the dashboard server would disappear.
+
+The keepalive runs only while the plugin is active. It stops when Orca unloads the plugin.
+
+## Known limits of host API v1
+
+These are Orca's constraints, not workarounds waiting to be written:
+
+- **No `statusBar` contribution**, so there is no always-visible token count. Commands and the dashboard show numbers; the status bar does not.
+- **Panels cannot talk to the worker.** The panel bridge only relays the three panel-callable host methods (`storage.get`, `storage.set`, `workspace.readContext`), so the panel cannot ask the worker for data. It is a launcher for the dashboard and the terminal command.
+- **`workspace.readContext` returns no path**, only worktree id, display name, branch, and terminal ids. The plugin learns paths from `worktree.created` events; worktrees created before the plugin was installed become known the first time Orca reports them.
+- **Command invocations carry no worktree context**, so `Headroom: Open savings dashboard` cannot know which worktree you are looking at. It picks the most recently created tracked worktree as the `cwd` for `orca browser goto`, or the focused workspace's first terminal's `cwd` if no worktree is tracked.
+- **The panel bridge rate-limits to 30 messages per 10 seconds.** The plugin does not hit this: the panel sends at most one `storage.get` and one `workspace.readContext` per user action.
+
+## Development
+
+```bash
+npm test                             # 88 tests, schema fixtures only
+ORCA_RESOURCES=/path/to/app npm test # run host contract tests against real Orca worker
+```
+
+`test/host-contract.test.js` forks `plugin-host-entry.js` from the installed Orca app and speaks Orca's actual worker protocol. It includes a 32-second keepalive proof: start the plugin, wait 32 seconds without host calls, then verify the worker is still alive. These tests skip with a reason when `ORCA_RESOURCES` is unset or the Orca app is not found.
+
+`test/manifest.test.js` validates `orca-plugin.json` with the zod schema shipped inside the app.
+
+No runtime dependencies, no build step: Orca imports `src/index.js` directly.
+
+## Verification
+
+The following has been verified on this branch:
+
+- **88/88 tests passing**, 0 skipped.
+- **Host contract tests (3/3)** run against the real Orca worker host and pass, including the 32-second keepalive proof.
+- **Dashboard walkthrough** performed against `~/.headroom` in a real browser: headline with "11.87 M tokenów usuniętych", "3.71% wejścia wyciętego", "$56.47 oszczędności z kompresji"; separate cache row "$1297.11 z prompt caching · hit rate 88.21% · 304.81 M tokenów z cache"; five per-model bars; per-client rows; populated history canvas. Numbers advanced between consecutive reads, proving the SSE push path. Compact mode collapsed cache, per-model, per-client, and history sections while keeping the session block.
+- **Server security probes**: symlinked asset pointing outside the dashboard directory returned 404; `host: '0.0.0.0'` rejected outright; SSE request whose snapshot read failed returned 500 and left no counted client.
+
+**Not yet verified**: Installing from a local path in Orca's GUI, approving the consent prompt, clicking the panel button, and running commands from the palette. This is the remaining manual step.
