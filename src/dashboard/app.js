@@ -70,17 +70,18 @@ function renderRows(listId, blockId, rows, total) {
 }
 
 function renderHistory(points) {
-  setBlock('history-block', points.length > 0);
-  if (points.length === 0) return;
+  const valid = points.filter((point) => Number.isFinite(point?.tokensRemoved));
+  setBlock('history-block', valid.length > 0);
+  if (valid.length === 0) return;
   const canvas = document.getElementById('history');
   const context = canvas.getContext('2d');
   const width = canvas.width;
   const height = canvas.height;
   context.clearRect(0, 0, width, height);
-  const step = Math.max(1, Math.ceil(points.length / width));
+  const step = Math.max(1, Math.ceil(valid.length / width));
   const sampled = [];
-  for (let i = 0; i < points.length; i += step) {
-    sampled.push(points.slice(i, i + step).reduce((sum, point) => sum + point.tokensRemoved, 0));
+  for (let i = 0; i < valid.length; i += step) {
+    sampled.push(valid.slice(i, i + step).reduce((sum, point) => sum + point.tokensRemoved, 0));
   }
   const peak = Math.max(...sampled, 1);
   const barWidth = width / sampled.length;
@@ -93,10 +94,14 @@ function renderHistory(points) {
 
 function render(snapshot) {
   renderBanners(snapshot.warnings ?? []);
-  setText('tokens', snapshot.mode === 'missing' ? 'brak danych' : `${tokens(snapshot.headline.tokensRemoved)} tokenów usuniętych`);
-  setText('percent', percent(snapshot.headline.percent) ? `${percent(snapshot.headline.percent)} wejścia wyciętego` : null);
-  setText('compression', usd(snapshot.compressionUsd) ? `${usd(snapshot.compressionUsd)} oszczędności z kompresji (lifetime.compression_savings_usd)` : null);
-  setText('live', snapshot.headline.liveEvents > 0 ? `+${tokens(snapshot.headline.liveTokens)} doliczone z ledgera na żywo` : null);
+  const headlineTokens = tokens(snapshot.headline.tokensRemoved);
+  setText('tokens', snapshot.mode === 'missing' ? 'brak danych' : (headlineTokens ? `${headlineTokens} tokenów usuniętych` : null));
+  const headlinePercent = percent(snapshot.headline.percent);
+  setText('percent', headlinePercent ? `${headlinePercent} wejścia wyciętego` : null);
+  const compressionValue = usd(snapshot.compressionUsd);
+  setText('compression', compressionValue ? `${compressionValue} oszczędności z kompresji (lifetime.compression_savings_usd)` : null);
+  const liveTokens = tokens(snapshot.headline.liveTokens);
+  setText('live', snapshot.headline.liveEvents > 0 && liveTokens ? `+${liveTokens} doliczone z ledgera na żywo` : null);
 
   const session = snapshot.session;
   setBlock('session-block', Boolean(session && session.tokensSaved !== null));
