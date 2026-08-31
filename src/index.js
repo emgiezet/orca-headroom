@@ -14,18 +14,22 @@ const DASHBOARD_DIR = join(dirname(fileURLToPath(import.meta.url)), 'dashboard')
 const STORAGE_WORKTREES = 'worktrees';
 const STORAGE_LAST_PORT = 'lastPort';
 const STORAGE_LAST_METRICS = 'lastMetrics';
-const MAX_METRICS_BYTES = 1024; // Well under 262144 storage limit
+const MAX_STORAGE_BYTES = 262144;
+const MAX_WORKTREE_PATH_LENGTH = 4096;
+const MAX_METRICS_BYTES = 1024; // Well under MAX_STORAGE_BYTES limit
 
 /**
  * Wejście pluginu. Orca importuje ten moduł w forkowanym workerze Node i woła
  * domyślny eksport raz, a potem dostarcza zdarzenia i wywołania komend.
  */
 export default async function activate(context) {
-  const log = (message) => settings.debug && context.log?.(`[headroom] ${message}`);
-  const logError = (message) => context.log?.(`[headroom] ${message}`);
+  const hostCall = (method, params) => context.host.call(method, params);
 
   const settingsResult = await hostCall('settings.get', {}).catch(() => ({ settings: {} }));
   const settings = normalizeSettings(settingsResult?.settings);
+
+  const log = (message) => settings.debug && context.log?.(`[headroom] ${message}`);
+  const logError = (message) => context.log?.(`[headroom] ${message}`);
 
   let lastError = null;
   const snapshotReader = createSnapshotReader({ dir: settings.headroomDir });
