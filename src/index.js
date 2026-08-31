@@ -13,8 +13,8 @@ import { createWatcher } from './watcher.js';
 const DASHBOARD_DIR = join(dirname(fileURLToPath(import.meta.url)), 'dashboard');
 const STORAGE_WORKTREES = 'worktrees';
 const STORAGE_LAST_PORT = 'lastPort';
-const MAX_STORAGE_BYTES = 262144;
-const MAX_WORKTREE_PATH_LENGTH = 4096;
+const STORAGE_LAST_METRICS = 'lastMetrics';
+const MAX_METRICS_BYTES = 1024; // Well under 262144 storage limit
 
 /**
  * Wejście pluginu. Orca importuje ten moduł w forkowanym workerze Node i woła
@@ -226,24 +226,41 @@ export default async function activate(context) {
   });
 
   context.commands.register('headroom.savings', async () => {
-    await refresh();
-    const current = snapshot ?? (await readSnapshot({ dir: settings.headroomDir }));
-    await notify(formatSummary(current));
-    return { ok: true };
+    // Load last metrics for delta
+    const lastMetrics = await readStorage(STORAGE_LAST_METRICS);
+    const delta = lastMetrics && snapshot?.headline?.tokensRemoved !== null && lastMetrics.tokensRemoved !== null
+      ? snapshot.headline.tokensRemoved - lastMetrics.tokensRemoved
+      : null;
+    
+    const result = formatSummary(snapshot, delta);
+    
+    // Persist current metrics as bounded scalars
+    if (snapshot?.headline?.tokensRemoved !== null) {
+      const metricsToStore = {
+        tokensRemoved: snapshot.headline.tokensRemoved,
+        compressionUsd: snapshot.compressionUsd,
+        cacheUsd: snapshot.cache?.savingsUsd,
+      };
+      const serialized = JSON.stringify(metricsToStore);
+      if (serialized.length <= MAX_METRICS_BYTES) {
+        await writeStorage(STORAGE_LAST_METRICS, metricsToStore).catch(() => {});
+      }
+    }
+    
+    return notify(result);
   });
-
   context.commands.register('headroom.status', async () => {
-    const current = snapshot ?? (await readSnapshot({ dir: settings.headroomDir }));
-    await notify(
-      formatStatus({
-        snapshot: current,
-        url: dashboardUrl,
-        port: dashboardUrl ? Number(new URL(dashboardUrl).port) : null,
-        cliPath: findOrcaCli({ settingPath: settings.orcaCliPath }),
-        lastError,
-      }),
-    );
-    return { ok: true };
+    const cliPath = settings.orcaCliPath || (await findOrcaCli());
+    const ledgerAhead = snapshot?.headline?.liveEvents > 0;
+    return notify(formatStatus({
+      snapshot,
+      url: dashboardUrl,
+      port: bound?.port,
+      cliPath,
+      lastError,
+      headroomDir: settings.headroomDir,
+      ledgerAhead,
+    }));
   });
 
   context.events.on('worktree.created', async (payload) => {

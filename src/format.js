@@ -31,7 +31,7 @@ function clamp(text, max) {
   return `${text.slice(0, cutIndex)}…`;
 }
 
-export function formatSummary(snapshot) {
+export function formatSummary(snapshot, delta = null) {
   if (snapshot.mode === 'missing') {
     return {
       title: clamp('Headroom: brak danych', 120),
@@ -40,9 +40,10 @@ export function formatSummary(snapshot) {
   }
   const tokensRemoved = formatTokens(snapshot.headline.tokensRemoved);
   const percent = formatPercent(snapshot.headline.percent);
+  const deltaText = delta !== null && delta > 0 ? ` (+${formatTokens(delta)})` : '';
   const title = tokensRemoved
     ? clamp(
-        `Headroom: ${tokensRemoved} tokenów usuniętych${percent ? ` · ${percent} wejścia` : ''}`,
+        `Headroom: ${tokensRemoved} tokenów usuniętych${deltaText}${percent ? ` · ${percent} wejścia` : ''}`,
         120,
       )
     : clamp('Headroom: brak danych o usuniętych tokenach', 120);
@@ -68,8 +69,9 @@ export function formatSummary(snapshot) {
   return { title, body: clamp(lines.join('\n'), 1000) };
 }
 
-export function formatStatus({ snapshot, url, port, cliPath, lastError, now = Date.now() }) {
+export function formatStatus({ snapshot, url, port, cliPath, lastError, headroomDir, ledgerAhead, now = Date.now() }) {
   const lines = [];
+  lines.push(`Katalog headrooma: ${headroomDir}`);
   lines.push(`Tryb: ${snapshot.mode}${snapshot.schemaVersion ? ` (schema ${snapshot.schemaVersion})` : ''}`);
   lines.push(`Dashboard: ${url ?? 'nie działa'}${port ? ` (port ${port})` : ''}`);
   lines.push(`orca CLI: ${cliPath ?? 'nie znaleziono'}`);
@@ -82,6 +84,7 @@ export function formatStatus({ snapshot, url, port, cliPath, lastError, now = Da
   if (snapshot.lastActivityMs) {
     lines.push(`Ostatnia aktywność w danych: ${new Date(snapshot.lastActivityMs).toISOString()}`);
   }
+  if (ledgerAhead) lines.push('Ledger wyprzedza proxy (świeże zdarzenia na żywo)');
   if (snapshot.warnings.length > 0) lines.push(`Ostrzeżenia: ${snapshot.warnings.join(', ')}`);
   if (lastError) lines.push(`Ostatni błąd: ${lastError}`);
   return { title: clamp('Headroom: status integracji', 120), body: clamp(lines.join('\n'), 1000) };
