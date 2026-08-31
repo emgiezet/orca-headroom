@@ -107,10 +107,9 @@ No runtime dependencies, no build step: Orca imports `src/index.js` directly.
 
 The following has been verified on this branch:
 
-- **134 tests passing**, 0 skipped.
-- **Host contract tests (5/5)** run against the real Orca worker and pass, including the 32-second keepalive proof and activation readiness.
-- **Server security probes**: loopback-only binding verified; symlinked asset returns 404; failing snapshot read returns 500 with no counted client; 10 concurrent slow SSE → 8 accepted, 2 rejected with 503, count returns to zero; listen→close→listen recovery works.
-- **Dashboard walkthrough** performed against `~/.headroom` in a real browser: headline with "11.87 M tokenów usuniętych", "3.71% wejścia wyciętego", "$56.47 oszczędności z kompresji"; separate cache row "$1297.11 z prompt caching · hit rate 88.21% · 304.81 M tokenów z cache"; five per-model bars; per-client rows; populated history canvas. Numbers advanced between consecutive reads, proving the SSE push path. Compact mode collapsed cache, per-model, per-client, and history sections while keeping the session block.
-- **Server security probes**: symlinked asset pointing outside the dashboard directory returned 404; `host: '0.0.0.0'` rejected outright; SSE request whose snapshot read failed returned 500 and left no counted client.
+- **138 tests passing**, 0 skipped.
+- **Host contract tests (5/5)** run against the real Orca worker and pass, including the 32-second keepalive proof, activation readiness, and an assertion that `headroom.dashboard` launches the CLI as `browser goto --url <url>` with the tracked worktree as its working directory.
+- **Server security probes**: loopback-only binding enforced (`host: '0.0.0.0'` rejected outright); a symlinked asset pointing outside the dashboard directory returns 404; a failing snapshot read returns 500 and leaves no counted client; 10 concurrent slow SSE requests → 8 accepted, 2 rejected with 503, count returns to zero after cancellation; listen→close→listen recovery works.
+- **Dashboard walkthrough** performed against a real `~/.headroom` in a real browser: the headline, the percentage of input removed, the compression-savings line, a separate cache row explicitly attributed to provider prompt caching, five per-model bars, a per-client row and a populated history canvas all rendered from live data. Values advanced between consecutive reads, proving the SSE push path. Compact mode collapsed the cache, per-model, per-client and history sections while keeping the session block. Figures are intentionally not reproduced here — they are one machine's usage, not a property of the plugin.
 
 **Not yet verified**: Installing from a local path in Orca's GUI, approving the consent prompt, clicking the panel button, and running commands from the palette. This is the remaining manual step.

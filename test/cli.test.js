@@ -45,13 +45,13 @@ test('otwarcie dashboardu woła orca browser goto z cwd worktree', async () => {
   const result = await openInOrcaBrowser({
     cliPath: '/opt/orca',
     url: 'http://127.0.0.1:45123/d/abc/',
-    cwd: '/home/mgz/workspace/repo',
+    cwd: '/tmp/example-worktree',
     spawnFn,
   });
   assert.deepEqual(result, { ok: true });
   assert.equal(calls[0].command, '/opt/orca');
   assert.deepEqual(calls[0].args, ['browser', 'goto', '--url', 'http://127.0.0.1:45123/d/abc/']);
-  assert.equal(calls[0].options.cwd, '/home/mgz/workspace/repo');
+  assert.equal(calls[0].options.cwd, '/tmp/example-worktree');
 });
 
 test('niezerowy kod wyjścia wraca jako błąd z treścią stderr', async () => {

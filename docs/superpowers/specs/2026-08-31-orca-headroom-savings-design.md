@@ -168,7 +168,9 @@ To nie błąd, to inny zakres:
   wiadomości; deferral siedzi osobno w `by_model[model].tool_tokens_saved`
   (`savings_tracker.py:927`)
 
-Pomiar z 2026-08-31 na maszynie autora:
+Przykładowy odczyt, na którym oparty jest fixture testowy
+(`test/fixtures/proxy_savings.json`) — liczby są ilustracją relacji między
+kubełkami, nie deklaracją czyjegokolwiek zużycia:
 
 ```
 475 476  lifetime.tokens_saved              (kompresja wiadomości)
@@ -185,7 +187,7 @@ Dolary zgadzają się niezależnie (proxy $15.65 vs ledger $16.29), bo oba
 
 ### 4.3 Pola renderowane
 
-| Element UI | Wyliczenie | Wartość referencyjna 2026-08-31 |
+| Element UI | Wyliczenie | Wartość w fixture'cie |
 | --- | --- | --- |
 | Tokeny usunięte (headline) | `lifetime.tokens_saved` + Σ`by_model[*].tool_tokens_saved` + doliczenie z ledgera (§4.4) | 3 575 592 |
 | % wyciętego wejścia | `usunięte / (usunięte + lifetime.total_input_tokens)`, wzór z `savings_tracker.py:1142-1149` | 3.7 % |
