@@ -1,6 +1,7 @@
 import { fork } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,37 +42,92 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
   const entry = hostEntryPath(resources);
   if (!existsSync(entry)) throw new Error(`plugin host entry not found at ${entry}`);
 
-  const child = fork(entry, [], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const tempHeadroomDir = await mkdtemp(join(tmpdir(), 'headroom-test-'));
+  const tempStateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
+
+  // Default headroomDir to temp, override XDG_STATE_HOME for hermetic state
+  const pluginSettings = { headroomDir: tempHeadroomDir, ...settings };
+  const childEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1', XDG_STATE_HOME: tempStateDir };
+
+  const child = fork(entry, [], { env: childEnv, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const hostCalls = [];
   const store = new Map(Object.entries(storage));
   const pendingCommands = new Map();
+  const pendingEvents = new Map();
   let commands = [];
   let readyResolve;
-  const ready = new Promise((resolve) => {
+  let readyReject;
+  let exited = false;
+  let killTimer = null;
+  const ready = new Promise((resolve, reject) => {
     readyResolve = resolve;
+    readyReject = reject;
   });
+
+  const cleanup = async () => {
+    if (killTimer) {
+      clearTimeout(killTimer);
+      killTimer = null;
+    }
+    await rm(tempHeadroomDir, { recursive: true, force: true });
+    await rm(tempStateDir, { recursive: true, force: true });
+  };
+
+  const fail = (error) => {
+    if (!readyReject) return; // already ready or failed
+    exited = true;
+    readyReject(error);
+    readyResolve = null;
+    readyReject = null;
+    for (const { reject } of pendingCommands.values()) reject(error);
+    for (const { reject } of pendingEvents.values()) reject(error);
+    pendingCommands.clear();
+    pendingEvents.clear();
+  };
 
   const respond = (callId, value) => child.send({ type: 'hostResult', callId, ok: true, value });
 
+  child.on('error', (error) => fail(error));
+  child.on('disconnect', () => fail(new Error('worker disconnected before ready')));
+  child.on('exit', (code, signal) => {
+    exited = true;
+    fail(new Error(`worker exited before ready: code=${code} signal=${signal}`));
+  });
+
   child.on('message', (message) => {
     if (!message || typeof message !== 'object') return;
+    if (message.type === 'fatal') {
+      fail(new Error(message.error ?? 'worker fatal'));
+      return;
+    }
     if (message.type === 'ready') {
       commands = message.commands ?? [];
       readyResolve();
+      readyResolve = null;
+      readyReject = null;
       return;
     }
     if (message.type === 'commandResult') {
-      const entryPromise = pendingCommands.get(message.callId);
-      if (!entryPromise) return;
+      const entry = pendingCommands.get(message.callId);
+      if (!entry) return;
       pendingCommands.delete(message.callId);
-      if (message.ok) entryPromise.resolve(message.value);
-      else entryPromise.reject(new Error(message.error ?? 'command failed'));
+      clearTimeout(entry.timer);
+      if (message.ok) entry.resolve(message.value);
+      else entry.reject(new Error(message.error ?? 'command failed'));
+      return;
+    }
+    if (message.type === 'eventAck') {
+      const entry = pendingEvents.get(message.eventId);
+      if (!entry) return;
+      pendingEvents.delete(message.eventId);
+      clearTimeout(entry.timer);
+      entry.resolve();
       return;
     }
     if (message.type === 'hostCall') {
       hostCalls.push(message.method);
       const { method, params, callId } = message;
-      if (method === 'settings.get') return respond(callId, { settings });
+      if (method === 'settings.get') return respond(callId, { settings: pluginSettings });
       if (method === 'storage.get') return respond(callId, { value: store.get(params?.key) });
       if (method === 'storage.set') {
         store.set(params?.key, params?.value);
@@ -94,7 +150,12 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
     grantedCapabilities: capabilities,
   });
 
-  await ready;
+  const readyTimer = setTimeout(() => fail(new Error('worker did not become ready within 10s')), 10_000);
+  try {
+    await ready;
+  } finally {
+    clearTimeout(readyTimer);
+  }
 
   let nextCallId = 1;
   let nextEventId = 1;
@@ -102,21 +163,45 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
   return {
     commands,
     hostCalls,
+    tempHeadroomDir,
+    tempStateDir,
+    dashboardUrlPath() {
+      return join(tempStateDir, 'orca-headroom', 'dashboard.url');
+    },
     invoke(commandId, args) {
       const callId = nextCallId++;
       return new Promise((resolve, reject) => {
-        pendingCommands.set(callId, { resolve, reject });
+        const timer = setTimeout(() => {
+          pendingCommands.delete(callId);
+          reject(new Error(`command ${commandId} timed out after 15s`));
+        }, 15_000);
+        pendingCommands.set(callId, { resolve, reject, timer });
         child.send({ type: 'invokeCommand', callId, commandId, args });
       });
     },
     deliver(event, payload) {
-      child.send({ type: 'deliverEvent', eventId: nextEventId++, event, payload });
+      const eventId = nextEventId++;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingEvents.delete(eventId);
+          reject(new Error(`event ${event} ack timed out after 5s`));
+        }, 5_000);
+        pendingEvents.set(eventId, { resolve, reject, timer });
+        child.send({ type: 'deliverEvent', eventId, event, payload });
+      });
     },
-    shutdown() {
+    async shutdown() {
+      if (exited) {
+        await cleanup();
+        return;
+      }
       return new Promise((resolve) => {
-        child.once('exit', () => resolve());
+        child.once('exit', async () => {
+          await cleanup();
+          resolve();
+        });
         child.send({ type: 'shutdown' });
-        setTimeout(() => child.kill('SIGKILL'), 3000).unref?.();
+        killTimer = setTimeout(() => child.kill('SIGKILL'), 3000);
       });
     },
   };
