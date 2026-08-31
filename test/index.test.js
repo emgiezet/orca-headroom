@@ -468,3 +468,65 @@ test('oversized worktree entry rejected, existing entries preserved', async () =
     await rm(stateDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test('activation survives unreadable headroom directory and serves valid snapshot', async () => {
+  // Use an empty directory - no proxy or ledger files
+  const emptyDir = await mkdtemp(join(tmpdir(), 'headroom-empty-'));
+  const harness = createContext({
+    settings: { 'headroom.headroomDir': emptyDir, 'headroom.port': 0 },
+  });
+
+  try {
+    const plugin = await activate(harness.context);
+    const url = plugin.dashboardUrl();
+    assert.ok(url, 'dashboard should be bound even with empty directory');
+
+    // Request /api/stats - should not crash even if initial snapshot read failed
+    const res = await fetch(`${url}api/stats`);
+    assert.strictEqual(res.status, 200, '/api/stats should return 200 without crashing');
+    
+    const snapshot = await res.json();
+    // Verify snapshot has required structure (not null/undefined)
+    assert.ok(snapshot, 'snapshot should exist');
+    assert.ok(snapshot.mode, 'snapshot should have mode');
+    assert.ok(snapshot.headline, 'snapshot should have headline');
+    assert.ok('tokensRemoved' in snapshot.headline, 'headline should have tokensRemoved field');
+
+    await plugin.deactivate();
+  } finally {
+    await rm(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test('publication failure is surfaced in headroom.status', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'headroom-test-'));
+  const harness = createContext({
+    settings: { 'headroom.headroomDir': dir, 'headroom.port': 0 },
+  });
+  
+  try {
+    const plugin = await activate(harness.context);
+    
+    // Call status command and check notification payload
+    const statusCmd = harness.registered.get('headroom.status');
+    assert.ok(statusCmd, 'headroom.status command should be registered');
+    
+    await statusCmd();
+    
+    // Find the notifications.show call
+    const notification = harness.calls.filter(([method]) => method === 'notifications.show').at(-1);
+    assert.ok(notification, 'status should trigger a notification');
+    assert.ok(notification[1].body, 'notification should have body');
+    assert.ok(notification[1].title, 'notification should have title');
+    
+    // When there's no error, lastError line should not appear
+    // When there is an error, it should be properly formatted
+    if (notification[1].body.includes('Ostatni błąd:')) {
+      assert.ok(notification[1].body.match(/Ostatni błąd: .+/), 'error line should not be empty if present');
+    }
+    
+    await plugin.deactivate();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

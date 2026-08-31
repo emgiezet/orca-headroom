@@ -35,7 +35,22 @@ export default async function activate(context) {
   const snapshotReader = createSnapshotReader({ dir: settings.headroomDir });
   let snapshot = await snapshotReader.read().catch((error) => {
     logError(`initial snapshot failed: ${error.message}`);
-    return null;
+    // Return a valid missing-mode snapshot so downstream never sees null
+    return {
+      mode: 'missing',
+      schemaVersion: null,
+      warnings: ['no-data'],
+      headline: { tokensRemoved: null, inputTokens: null, percent: null, liveTokens: 0, liveEvents: 0 },
+      compressionUsd: null,
+      cache: null,
+      session: null,
+      models: [],
+      clients: [],
+      history: [],
+      lastActivityMs: null,
+      fileMtimeMs: null,
+      generatedAt: Date.now(),
+    };
   });
 
   // Track whether we've shown the one-time activation notification
@@ -118,7 +133,7 @@ export default async function activate(context) {
   let activeServer = createDashboardServer({
     token,
     dashboardDir: DASHBOARD_DIR,
-    getSnapshot: async () => snapshot ?? (await readSnapshot({ dir: settings.headroomDir })),
+    getSnapshot: async () => snapshot ?? (await snapshotReader.read()),
     port: settings.port || (Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0),
   });
 
@@ -139,7 +154,7 @@ export default async function activate(context) {
         const retryServer = createDashboardServer({
           token,
           dashboardDir: DASHBOARD_DIR,
-          getSnapshot: async () => snapshot ?? (await readSnapshot({ dir: settings.headroomDir })),
+          getSnapshot: async () => snapshot ?? (await snapshotReader.read()),
           port: 0,
         });
         bound = await retryServer.listen();
@@ -166,6 +181,7 @@ export default async function activate(context) {
       await writeDashboardUrl(bound.url);
       log(`dashboard state published: ${bound.url}`);
     } catch (pubError) {
+      lastError = `dashboard bound but state publication failed: ${pubError.message}`;
       logError(lastError);
       // Server remains bound and functional; URL state inconsistent but not fatal
     }
@@ -232,6 +248,9 @@ export default async function activate(context) {
   });
 
   context.commands.register('headroom.savings', async () => {
+    // Refresh snapshot first to ensure current data
+    await refresh();
+    
     // Load last metrics for delta
     const lastMetrics = await readStorage(STORAGE_LAST_METRICS);
     const delta = lastMetrics && snapshot?.headline?.tokensRemoved !== null && lastMetrics.tokensRemoved !== null
