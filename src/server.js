@@ -18,7 +18,8 @@ export function createToken() {
 export function createDashboardServer({ token, dashboardDir, getSnapshot, host = '127.0.0.1', port = 0 }) {
   if (host !== '127.0.0.1') throw new Error('dashboard server must bind 127.0.0.1 exclusively');
   const prefix = `/d/${token}`;
-  const clients = new Set();
+  const reserved = new Set();  // All slots (pending + committed)
+  const clients = new Set();   // Only broadcast-ready (committed SSE streams)
   let boundPort = null;
 
   const send = (res, status, type, body) => {
@@ -41,14 +42,15 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
   };
 
   const openStream = async (req, res) => {
-    if (clients.size >= MAX_SSE_CLIENTS) return send(res, 503, 'text/plain; charset=utf-8', 'too many dashboard clients');
+    if (reserved.size >= MAX_SSE_CLIENTS) return send(res, 503, 'text/plain; charset=utf-8', 'too many dashboard clients');
     
     // Reserve slot and attach cleanup BEFORE awaiting snapshot
-    clients.add(res);
+    reserved.add(res);
     let cleanedUp = false;
     let requestClosed = false;
     const cleanup = () => {
       if (!cleanedUp) {
+        reserved.delete(res);
         clients.delete(res);
         cleanedUp = true;
       }
@@ -59,11 +61,16 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
     });
 
     let snapshot;
+    let frame;
     try {
       snapshot = await getSnapshot();
+      frame = `data: ${JSON.stringify(snapshot)}\n\n`;
     } catch (err) {
       cleanup();
-      return send(res, 500, 'text/plain; charset=utf-8', 'snapshot error');
+      if (!requestClosed) {
+        return send(res, 500, 'text/plain; charset=utf-8', 'snapshot error');
+      }
+      return; // Already closed, don't write
     }
 
     // Check if request closed while awaiting snapshot
@@ -71,11 +78,11 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
       return; // Already cleaned up by close handler
     }
 
-    const frame = `data: ${JSON.stringify(snapshot)}\n\n`;
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       connection: 'keep-alive',
     });
+    clients.add(res);  // Now broadcast-ready
     res.write(frame);
   };
 
@@ -108,6 +115,7 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
     close() {
       for (const client of clients) client.end();
       clients.clear();
+      reserved.clear();
       return new Promise((resolve) => server.close(() => resolve()));
     },
     broadcast(snapshot) {
@@ -120,7 +128,7 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
         }
       }
     },
-    clientCount: () => clients.size,
+    clientCount: () => reserved.size,
     url: () => (boundPort === null ? null : `http://${host}:${boundPort}${prefix}/`),
   };
 }

@@ -209,3 +209,89 @@ test('żądanie zamknięte przed getSnapshot zwalnia slot', async () => {
     await server.close();
   }
 });
+
+test('broadcast podczas pending snapshot nie psuje strumienia', async () => {
+  const token = createToken();
+  let resolveSnapshot;
+  const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      await snapshotPromise;
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+  try {
+    // Start stream request
+    const responsePromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Broadcast while snapshot is pending
+    server.broadcast({ ...SNAPSHOT, headline: { ...SNAPSHOT.headline, tokensRemoved: 9999 } });
+    // Resolve snapshot
+    resolveSnapshot();
+    const response = await responsePromise;
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    const reader = response.body.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    assert.match(first, /^data: /m);
+    assert.match(first, /3575592/); // Initial snapshot, not the broadcast
+    await reader.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    await server.close();
+  }
+});
+
+test('nieserializowalny snapshot zwraca 500 i zwalnia slot', async () => {
+  const token = createToken();
+  const circular = { a: 1 };
+  circular.self = circular;
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => circular,
+  });
+  const { port } = await server.listen();
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+    assert.equal(response.status, 500);
+    assert.equal(server.clientCount(), 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
+  const token = createToken();
+  let rejectSnapshot;
+  const snapshotPromise = new Promise((resolve, reject) => { rejectSnapshot = reject; });
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      await snapshotPromise;
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+  try {
+    // Start stream request
+    const controller = new AbortController();
+    const requestPromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`, { signal: controller.signal }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(server.clientCount(), 1);
+    // Abort request
+    controller.abort();
+    // Reject snapshot
+    rejectSnapshot(new Error('snapshot failed'));
+    await requestPromise;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Slot should be freed, no error thrown
+    assert.equal(server.clientCount(), 0);
+  } finally {
+    await server.close();
+  }
+});
