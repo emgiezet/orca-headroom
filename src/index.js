@@ -71,16 +71,23 @@ export default async function activate(context) {
     let bytes = Buffer.byteLength(serialized, 'utf8');
     if (bytes <= MAX_STORAGE_BYTES) return worktrees;
 
-    // Evict oldest entries (beginning of Object.entries) until map fits
     const entries = Object.entries(worktrees);
     
-    // If newest entry alone exceeds limit, reject it
-    if (entries.length === 1) {
-      log(`worktree entry exceeds storage limit (${bytes} bytes), rejecting`);
-      return {};
+    // Before evicting anything, check if the NEWEST entry alone can fit
+    // If it cannot, reject it and leave existing map untouched
+    if (entries.length > 0) {
+      const newestEntry = entries[entries.length - 1];
+      const newestAlone = { [newestEntry[0]]: newestEntry[1] };
+      const newestBytes = Buffer.byteLength(JSON.stringify(newestAlone), 'utf8');
+      
+      if (newestBytes > MAX_STORAGE_BYTES) {
+        log(`worktree entry ${newestEntry[0]} exceeds storage limit (${newestBytes} bytes), rejecting`);
+        // Return map without the newest entry
+        return Object.fromEntries(entries.slice(0, -1));
+      }
     }
     
-    // FIFO eviction: drop from start until serialized map fits
+    // FIFO eviction: drop oldest entries from start until serialized map fits
     let startIndex = 0;
     while (startIndex < entries.length && bytes > MAX_STORAGE_BYTES) {
       const candidate = Object.fromEntries(entries.slice(startIndex + 1));
