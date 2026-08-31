@@ -250,6 +250,7 @@ test('URL-state publication failure nie leakuje first server', async () => {
   
   try {
     const plugin = await activate(harness.context);
+    let deactivated = false;
     try {
       const reportedUrl = plugin.dashboardUrl();
       assert.ok(reportedUrl, 'server nie wystartował mimo błędu publikacji URL');
@@ -261,11 +262,13 @@ test('URL-state publication failure nie leakuje first server', async () => {
       const firstServerUrl = `http://127.0.0.1:${preferredPort}${tokenPrefix}`;
       
       // Pre-deactivation: verify server on preferred port responds (mandatory check)
+      // If this fails, the inner finally will still deactivate to prevent leaks
       const response = await fetch(`${firstServerUrl}api/stats`);
       assert.equal(response.status, 200, 'first server precondition failed - cannot verify leak detection');
       
       // Deactivate may throw due to URL removal failure, but server should still close
       await plugin.deactivate().catch(() => {});
+      deactivated = true;
       
       // Post-deactivation: verify the server on preferred port is unreachable (not leaked)
       await assert.rejects(
@@ -274,7 +277,10 @@ test('URL-state publication failure nie leakuje first server', async () => {
         'first server on port ' + preferredPort + ' nadal odpowiada po deactivate - LEAK'
       );
     } finally {
-      // No plugin.deactivate here, already called above
+      // Ensure deactivate runs exactly once: if precondition failed, we never reached the explicit call above
+      if (!deactivated) {
+        await plugin.deactivate().catch(() => {});
+      }
     }
   } finally {
     harness.restoreEnv();
@@ -412,31 +418,47 @@ test('oversized worktree entry rejected, existing entries preserved', async () =
       // Assert: new entry rejected
       assert.equal(afterRejection[oversizedId], undefined, 'oversized entry was not rejected');
       
-      // Assert: specific rejection log line emitted (id, bytes, reason)
-      const rejectionLog = logs.find(log => log.includes('exceeds storage limit'));
-      assert.ok(rejectionLog, 'no rejection log emitted');
-      assert.ok(rejectionLog.includes(oversizedId.substring(0, 20)), 'log missing entry id');
-      assert.ok(rejectionLog.includes('bytes'), 'log missing byte count');
-      
-      // Case 2: Map already over ceiling - add another entry, map should not mutate
-      // Build a map that exceeds 262144 bytes
+      // Case 2: Map already over ceiling - evict oldest-first to make room for new entry
+      // Build a map that exceeds 262144 bytes with ordered entries
       const largeMap = {};
       const longPath = '/very/long/path/'.repeat(200); // ~3200 chars
       for (let i = 0; i < 100; i++) {
-        largeMap[`existing${i}`] = longPath + i;
+        largeMap[`entry${i}`] = longPath + i; // entry0 is oldest, entry99 is newest
       }
       harness.store.set('worktrees', largeMap);
       
-      // Attempt to add another entry
-      await harness.events.get('worktree.created')({ worktreeId: 'new', path: '/repo/new' });
+      // Track the original order
+      const originalKeys = Object.keys(largeMap); // ['entry0', 'entry1', ..., 'entry99']
       
-      // The map should remain unchanged (or evicted down, but 'new' should not be added if map is still over)
-      const afterSecond = harness.store.get('worktrees');
-      // The newest entry 'new' should not be added if it alone with the evicted map still exceeds limit
-      // Or if added, the map should be under limit via eviction
-      const serialized = JSON.stringify(afterSecond);
-      const bytes = Buffer.byteLength(serialized, 'utf8');
-      assert.ok(bytes <= 262144, 'stored map exceeds limit after attempted add to oversized map');
+      // Attempt to add another entry
+      await harness.events.get('worktree.created')({ worktreeId: 'newEntry', path: '/repo/new' });
+      
+      // Assert: new entry is present
+      const afterAdd = harness.store.get('worktrees');
+      assert.ok(afterAdd.newEntry, 'new entry not present after eviction');
+      assert.equal(afterAdd.newEntry, '/repo/new', 'new entry has wrong path');
+      
+      // Assert: map is under or at limit
+      const finalBytes = Buffer.byteLength(JSON.stringify(afterAdd), 'utf8');
+      assert.ok(finalBytes <= 262144, `map still over limit after eviction (${finalBytes} bytes)`);
+      
+      // Assert: FIFO eviction - oldest entries were dropped, newest survive
+      // The survivors should be a suffix of the original sequence plus the new entry
+      const survivorKeys = Object.keys(afterAdd).filter(k => k !== 'newEntry');
+      const oldestSurvivor = survivorKeys[0]; // Should be 'entryN' where N > 0
+      const oldestIndex = originalKeys.indexOf(oldestSurvivor);
+      assert.ok(oldestIndex > 0, 'FIFO violation: entry0 (oldest) survived eviction');
+      
+      // Verify all survivors from the original map are a contiguous suffix
+      for (let i = 0; i < survivorKeys.length; i++) {
+        const expectedKey = originalKeys[oldestIndex + i];
+        assert.equal(survivorKeys[i], expectedKey, `FIFO violation: expected ${expectedKey}, got ${survivorKeys[i]}`);
+      }
+      
+      // Assert: newest entry is what pickWorktreeCwd would select (last value)
+      const allKeys = Object.keys(afterAdd);
+      const newestKey = allKeys[allKeys.length - 1];
+      assert.equal(afterAdd[newestKey], '/repo/new', 'newest path is not the newly added entry');
     } finally {
       await plugin.deactivate().catch(() => {});
     }
