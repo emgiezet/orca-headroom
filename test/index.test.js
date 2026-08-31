@@ -254,40 +254,25 @@ test('URL-state publication failure nie leakuje first server', async () => {
       const reportedUrl = plugin.dashboardUrl();
       assert.ok(reportedUrl, 'server nie wystartował mimo błędu publikacji URL');
       
-      // Verify the server on the preferred port responds (this is the first server)
-      const firstServerUrl = `http://127.0.0.1:${preferredPort}/`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
+      // Extract token prefix from reported URL to build correct probe URL
+      // reportedUrl format: http://127.0.0.1:<port>/d/<token>/
+      const urlObj = new URL(reportedUrl);
+      const tokenPrefix = urlObj.pathname; // e.g., /d/<token>/
+      const firstServerUrl = `http://127.0.0.1:${preferredPort}${tokenPrefix}`;
       
-      try {
-        const response = await fetch(`${firstServerUrl}api/stats`, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        assert.ok(response, 'first server on preferred port nie odpowiada');
-        assert.equal(response.status, 200);
-      } catch (fetchError) {
-        clearTimeout(timeoutId);
-        // If fetch fails, server didn't bind to preferred port (race condition)
-        // Skip this test iteration - the eviction logic is still tested by deactivation
-        console.warn('Port race condition, skipping fetch verification');
-      }
+      // Pre-deactivation: verify server on preferred port responds (mandatory check)
+      const response = await fetch(`${firstServerUrl}api/stats`);
+      assert.equal(response.status, 200, 'first server precondition failed - cannot verify leak detection');
       
       // Deactivate may throw due to URL removal failure, but server should still close
       await plugin.deactivate().catch(() => {});
       
-      // Verify the ORIGINAL PORT is no longer reachable (not leaked)
-      // Give a short timeout since we expect connection refused
-      const controller2 = new AbortController();
-      const timeoutId2 = setTimeout(() => controller2.abort(), 500);
-      
-      try {
-        await fetch(`${firstServerUrl}api/stats`, { signal: controller2.signal });
-        clearTimeout(timeoutId2);
-        assert.fail('first server on port ' + preferredPort + ' nadal odpowiada po deactivate - LEAK');
-      } catch (error) {
-        clearTimeout(timeoutId2);
-        // Expected: connection refused or aborted
-        assert.ok(true, 'server correctly closed');
-      }
+      // Post-deactivation: verify the server on preferred port is unreachable (not leaked)
+      await assert.rejects(
+        () => fetch(`${firstServerUrl}api/stats`, { signal: AbortSignal.timeout(500) }),
+        (error) => error.name === 'AbortError' || error.code === 'ECONNREFUSED' || error.cause?.code === 'ECONNREFUSED',
+        'first server on port ' + preferredPort + ' nadal odpowiada po deactivate - LEAK'
+      );
     } finally {
       // No plugin.deactivate here, already called above
     }
@@ -397,10 +382,15 @@ test('worktree storage filtruje non-string wartości i evict oldest-first', asyn
 test('oversized worktree entry rejected, existing entries preserved', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orca-headroom-activate-'));
   const stateDir = await mkdtemp(join(tmpdir(), 'orca-headroom-state-'));
-  const harness = createContext({ 
+  
+  // Capture logs to verify rejection message
+  const logs = [];
+  const customContext = {
     settings: { headroomDir: dir },
     env: { XDG_STATE_HOME: stateDir }
-  });
+  };
+  const harness = createContext(customContext);
+  harness.context.log = (message) => logs.push(message);
   
   try {
     const plugin = await activate(harness.context);
@@ -410,16 +400,43 @@ test('oversized worktree entry rejected, existing entries preserved', async () =
       await harness.events.get('worktree.created')({ worktreeId: 'w2', path: '/repo/b' });
       assert.deepEqual(harness.store.get('worktrees'), { w1: '/repo/a', w2: '/repo/b' });
       
-      // Attempt to add an entry where just the newest entry alone exceeds 262144 bytes
-      // Need path long enough that even as single entry it exceeds limit
-      const impossiblePath = 'x'.repeat(300000); // Well over 262144 bytes
-      await harness.events.get('worktree.created')({ worktreeId: 'huge', path: impossiblePath });
+      // Case 1: Attempt to add entry with oversized worktreeId (not path)
+      // This triggers the newest-entry check at src/index.js:76-86
+      const oversizedId = 'x'.repeat(300000); // Well over 262144 bytes when serialized
+      await harness.events.get('worktree.created')({ worktreeId: oversizedId, path: '/repo/c' });
       
-      // The oversized entry should be rejected, existing entries preserved
+      // Assert: prior map survives intact
       const afterRejection = harness.store.get('worktrees');
       assert.equal(afterRejection.w1, '/repo/a', 'existing entry w1 lost after oversized rejection');
       assert.equal(afterRejection.w2, '/repo/b', 'existing entry w2 lost after oversized rejection');
-      assert.equal(afterRejection.huge, undefined, 'oversized entry was not rejected');
+      // Assert: new entry rejected
+      assert.equal(afterRejection[oversizedId], undefined, 'oversized entry was not rejected');
+      
+      // Assert: specific rejection log line emitted (id, bytes, reason)
+      const rejectionLog = logs.find(log => log.includes('exceeds storage limit'));
+      assert.ok(rejectionLog, 'no rejection log emitted');
+      assert.ok(rejectionLog.includes(oversizedId.substring(0, 20)), 'log missing entry id');
+      assert.ok(rejectionLog.includes('bytes'), 'log missing byte count');
+      
+      // Case 2: Map already over ceiling - add another entry, map should not mutate
+      // Build a map that exceeds 262144 bytes
+      const largeMap = {};
+      const longPath = '/very/long/path/'.repeat(200); // ~3200 chars
+      for (let i = 0; i < 100; i++) {
+        largeMap[`existing${i}`] = longPath + i;
+      }
+      harness.store.set('worktrees', largeMap);
+      
+      // Attempt to add another entry
+      await harness.events.get('worktree.created')({ worktreeId: 'new', path: '/repo/new' });
+      
+      // The map should remain unchanged (or evicted down, but 'new' should not be added if map is still over)
+      const afterSecond = harness.store.get('worktrees');
+      // The newest entry 'new' should not be added if it alone with the evicted map still exceeds limit
+      // Or if added, the map should be under limit via eviction
+      const serialized = JSON.stringify(afterSecond);
+      const bytes = Buffer.byteLength(serialized, 'utf8');
+      assert.ok(bytes <= 262144, 'stored map exceeds limit after attempted add to oversized map');
     } finally {
       await plugin.deactivate().catch(() => {});
     }
