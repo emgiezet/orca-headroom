@@ -309,26 +309,27 @@ test('Important 2 — corrupt JSON retains previous proxy and adds warning', asy
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { readSnapshot } = await import('../src/sources.js');
+  const { createSnapshotReader } = await import('../src/sources.js');
   
   const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
   try {
     // Write valid proxy
     writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
-    const first = await readSnapshot({ dir });
+    const reader = createSnapshotReader({ dir });
+    const first = await reader.read();
     assert.equal(first.mode, 'proxy');
     assert.equal(first.headline.tokensRemoved, 3575592);
     assert.deepEqual(first.warnings, []);
     // Corrupt it
     writeFileSync(join(dir, 'proxy_savings.json'), '{invalid json');
-    const second = await readSnapshot({ dir, previousSnapshot: first });
+    const second = await reader.read();
     assert.equal(second.mode, 'proxy', 'mode should stay proxy');
     assert.equal(second.headline.tokensRemoved, 3575592, 'values should be retained');
     assert.ok(second.warnings.includes('proxy-unparsable'), 'warning should be added');
     
     // Fix it
     writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
-    const third = await readSnapshot({ dir, previousSnapshot: second });
+    const third = await reader.read();
     assert.equal(third.mode, 'proxy');
     assert.equal(third.headline.tokensRemoved, 3575592);
     assert.ok(!third.warnings.includes('proxy-unparsable'), 'warning should be cleared');
@@ -341,27 +342,28 @@ test('Important 2 — read error retains previous proxy and adds warning', async
   const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { readSnapshot } = await import('../src/sources.js');
+  const { createSnapshotReader } = await import('../src/sources.js');
   
   const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
   try {
     // Write valid proxy
     writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
-    const first = await readSnapshot({ dir });
+    const reader = createSnapshotReader({ dir });
+    const first = await reader.read();
     assert.equal(first.mode, 'proxy');
     assert.equal(first.headline.tokensRemoved, 3575592);
     
     // Make unreadable (chmod 000)
     const proxyPath = join(dir, 'proxy_savings.json');
     chmodSync(proxyPath, 0o000);
-    const second = await readSnapshot({ dir, previousSnapshot: first });
+    const second = await reader.read();
     assert.equal(second.mode, 'proxy', 'mode should stay proxy');
     assert.equal(second.headline.tokensRemoved, 3575592, 'values should be retained');
     assert.ok(second.warnings.includes('proxy-unparsable'), 'warning should be added');
     
     // Fix it
     chmodSync(proxyPath, 0o644);
-    const third = await readSnapshot({ dir, previousSnapshot: second });
+    const third = await reader.read();
     assert.equal(third.mode, 'proxy');
     assert.ok(!third.warnings.includes('proxy-unparsable'), 'warning should be cleared');
   } finally {
@@ -377,18 +379,19 @@ test('Important 2 — ENOENT does not retain previous proxy', async () => {
   const { mkdtempSync, writeFileSync, unlinkSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { readSnapshot } = await import('../src/sources.js');
+  const { createSnapshotReader } = await import('../src/sources.js');
   
   const dir = mkdtempSync(join(tmpdir(), 'headroom-test-'));
   try {
     // Write valid proxy
     writeFileSync(join(dir, 'proxy_savings.json'), JSON.stringify(PROXY));
-    const first = await readSnapshot({ dir });
+    const reader = createSnapshotReader({ dir });
+    const first = await reader.read();
     assert.equal(first.mode, 'proxy');
     
     // Delete it
     unlinkSync(join(dir, 'proxy_savings.json'));
-    const second = await readSnapshot({ dir, previousSnapshot: first });
+    const second = await reader.read();
     assert.equal(second.mode, 'missing', 'should switch to missing mode when file is absent');
     assert.ok(!second.warnings.includes('proxy-unparsable'), 'no unparsable warning for missing file');
   } finally {

@@ -6,7 +6,7 @@ import { formatStatus, formatSummary } from './format.js';
 import { startKeepalive } from './keepalive.js';
 import { normalizeSettings } from './settings.js';
 import { createDashboardServer, createToken } from './server.js';
-import { LEDGER_FILE, PROXY_FILE, readSnapshot } from './sources.js';
+import { LEDGER_FILE, PROXY_FILE, createSnapshotReader } from './sources.js';
 import { removeDashboardUrl, writeDashboardUrl } from './url-state.js';
 import { createWatcher } from './watcher.js';
 
@@ -28,7 +28,8 @@ export default async function activate(context) {
   const settings = normalizeSettings(settingsResult?.settings);
 
   let lastError = null;
-  let snapshot = await readSnapshot({ dir: settings.headroomDir }).catch((error) => {
+  const snapshotReader = createSnapshotReader({ dir: settings.headroomDir });
+  let snapshot = await snapshotReader.read().catch((error) => {
     lastError = error.message;
     log(`initial snapshot failed: ${error.message}`);
     return null;
@@ -174,7 +175,7 @@ export default async function activate(context) {
 
   const refresh = async () => {
     try {
-      snapshot = await readSnapshot({ dir: settings.headroomDir, previousSnapshot: snapshot });
+      snapshot = await snapshotReader.read();
       lastError = null;
       activeServer.broadcast(snapshot);
     } catch (error) {

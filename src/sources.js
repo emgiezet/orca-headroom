@@ -340,3 +340,29 @@ export async function readSnapshot({ dir, previousSnapshot = null, now = Date.no
   
   return snapshot;
 }
+
+
+/**
+ * Stateful snapshot reader that retains the last good proxy on parse/read errors.
+ * ENOENT/ENOTDIR are treated as genuine absence, not errors.
+ */
+export function createSnapshotReader({ dir }) {
+  let lastSnapshot = null;
+  
+  return {
+    async read({ now = Date.now() } = {}) {
+      const snapshot = await readSnapshot({ dir, previousSnapshot: lastSnapshot, now });
+      
+      // Update lastSnapshot if this is a successful proxy read (no proxy-unparsable warning)
+      if (snapshot.mode === 'proxy' && !snapshot.warnings.includes('proxy-unparsable')) {
+        lastSnapshot = snapshot;
+      } else if (snapshot.mode === 'missing' || snapshot.mode === 'ledger-only') {
+        // Genuine absence or ledger-only mode - clear the retained state
+        lastSnapshot = null;
+      }
+      // If mode is 'proxy' with 'proxy-unparsable', lastSnapshot stays unchanged (retained)
+      
+      return snapshot;
+    }
+  };
+}
