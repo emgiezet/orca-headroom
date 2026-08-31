@@ -2,33 +2,36 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Plugin do Orca ADE, który pokazuje realne oszczędności headrooma: dashboard na loopbacku serwowany przez workera i otwierany we wbudowanej przeglądarce Orki, plus statyczny panel-launcher w sidebarze i trzy komendy w palecie.
+> **Note:** Code snippets embedded in this plan are reproduced as they were originally written. Test names and Polish text within quoted code blocks reflect the historical state at the time of writing; the actual test files in the repository have since been translated to English.
 
-**Architecture:** Worker plugina (Node, out-of-process) czyta `~/.headroom/proxy_savings.json` przez watch na katalogu, liczy metryki, trzyma je w pamięci i wystawia pod `http://127.0.0.1:<port>/d/<token>` z SSE. Panel w sidebarze jest statycznym HTML-em bez liczb (piaskownica CSP nie ma kanału do workera) i tylko wstrzykuje do terminala jednolinijkowiec otwierający dashboard. Worker utrzymuje się przy życiu wołając `settings.get` co 120 s, bo host ubija bezczynne workery po 300 s.
 
-**Tech Stack:** Node ≥ 22 (ESM, `"type": "module"`), wyłącznie moduły wbudowane — zero zależności runtime i zero build stepu. Testy: `node:test` + `node:assert/strict`. Orca `pluginApi 1`, manifest `orca-plugin.json`.
+**Goal:** Plugin for Orca ADE that shows real headroom savings: dashboard on loopback served by the worker and opened in Orca's built-in browser, plus a static panel-launcher in the sidebar and three commands in the palette.
+
+**Architecture:** Plugin worker (Node, out-of-process) reads `~/.headroom/proxy_savings.json` via directory watch, calculates metrics, holds them in memory and exposes them at `http://127.0.0.1:<port>/d/<token>` z SSE. The sidebar panel is static HTML without numbers (CSP sandbox has no channel to the worker) and only injects a one-liner into the terminal to open the dashboard. Worker stays alive by calling `settings.get` co 120 s, because the host kills idle workers after 300 s.
+
+**Tech Stack:** Node ≥ 22 (ESM, `"type": "module"`), built-in modules only — zero runtime dependencies and zero build step. Testy: `node:test` + `node:assert/strict`. Orca `pluginApi 1`, manifest `orca-plugin.json`.
 
 **Spec:** `docs/superpowers/specs/2026-08-31-orca-headroom-savings-design.md`
 
 ## Global Constraints
 
-- Zero zależności runtime i dev. Tylko moduły `node:*`. Bez bundlera, bez transpilacji — Orca importuje `src/index.js` bezpośrednio.
+- Zero runtime and dev dependencies. Only modules `node:*`. No bundler, no transpilation — Orca imports `src/index.js` directly.
 - ESM. `package.json` ma `"type": "module"`, `"engines": { "node": ">=22" }`.
-- `engines.orca` w manifeście: `">=1.4.192"`.
-- Kod pluginu **nigdy** nie otwiera niczego w `~/.headroom` w trybie zapisu. Dozwolone wyłącznie `readFile`, `createReadStream`, `stat`, `watch`. Żadnego wołania `headroom` z flagą modyfikującą (`--reset` itp.).
-- Panel może wywołać **tylko** `workspace.readContext`, `terminal.sendText`, `notifications.show`. Nic więcej nie przejdzie przez `isPluginPanelAction`.
-- Limity mostka panelu: 30 wiadomości / 10 000 ms, wiadomość ≤ 64 KiB. Przekroczenie → `errorCode: "rate_limited"`. Panel nie pollinguje.
-- Keepalive musi mieścić się poniżej progu reapa: `idleReapMs = 3e5`. Interwał zaciskany do przedziału 30–240 s.
-- Serwer binduje wyłącznie `127.0.0.1`. Każda ścieżka jest pod prefiksem `/d/<token>`; zły token → 404.
-- Brakujące pole ukrywa element UI. **Nigdy** nie renderujemy `0` w miejsce nieznanej wartości.
-- Nie wolno cicho podstawiać `lifetime_metrics.cost.compression_savings_usd` (podaje ~8x mniej) za `lifetime.compression_savings_usd`.
-- Metryka główna: `lifetime.tokens_saved` + Σ`by_model[*].tool_tokens_saved`, doliczana zdarzeniami z ledgera z `ts > last_activity_at`.
-- Zero cyklicznych notyfikacji. Notyfikacje wyłącznie w odpowiedzi na komendę.
-- Commit po każdym zadaniu. Wiadomości w trybie `feat:` / `test:` / `docs:` / `chore:`.
+- `engines.orca` in manifest: `">=1.4.192"`.
+- Plugin code **never** opens anything in `~/.headroom` in write mode. Only `readFile`, `createReadStream`, `stat`, `watch`. No calls to `headroom` with modifying flags (`--reset` itp.).
+- Panel can call **only** `workspace.readContext`, `terminal.sendText`, `notifications.show`. Nothing else will pass through `isPluginPanelAction`.
+- Panel bridge limits: 30 messages / 10 000 ms, message ≤ 64 KiB. Exceeding → `errorCode: "rate_limited"`. Panel doesn't poll.
+- Keepalive must stay below the reap threshold: `idleReapMs = 3e5`. Interval clamped to range 30–240 s.
+- Server binds only `127.0.0.1`. Every path is under prefix `/d/<token>`; bad token → 404.
+- Missing field hides UI element. **Never** render `0` in place of unknown value.
+- Never silently substitute `lifetime_metrics.cost.compression_savings_usd` (reports ~8x less) za `lifetime.compression_savings_usd`.
+- Primary metric: `lifetime.tokens_saved` + Σ`by_model[*].tool_tokens_saved`, topped up with ledger events with `ts > last_activity_at`.
+- Zero cyclic notifications. Notifications only in response to command.
+- Commit after each task. Messages in `feat:` / `test:` / `docs:` / `chore:`.
 
 ---
 
-### Task 1: Szkielet repo i manifest
+### Task 1: Repository scaffold and manifest
 
 **Files:**
 - Create: `package.json`
@@ -37,12 +40,12 @@
 - Test: `test/manifest.test.js`
 
 **Interfaces:**
-- Consumes: nic.
-- Produces: `orca-plugin.json` deklarujący panel `savings`, komendy `headroom.dashboard`, `headroom.savings`, `headroom.status`, zdarzenia `worktree.created`, `worktree.removed` i sześć capabilities. Ścieżka `main: "src/index.js"`, panel `entry: "panel/index.html"`.
+- Consumes: nothing.
+- Produces: `orca-plugin.json` declaring panel `savings`, commands `headroom.dashboard`, `headroom.savings`, `headroom.status`, events `worktree.created`, `worktree.removed` and six capabilities. Path `main: "src/index.js"`, panel `entry: "panel/index.html"`.
 
-- [ ] **Step 1: Napisz test walidujący manifest schematem zod z zainstalowanej Orki**
+- [ ] **Step 1: Write test validating manifest schematem zod z zainstalowanej Orki**
 
-Test lokalizuje resources Orki tak samo jak `orca-wakatime/test/manifest.test.js`: zmienna `ORCA_RESOURCES`, potem typowe ścieżki AppImage. Gdy Orki nie ma — `t.skip` z powodem, nigdy fałszywy PASS.
+Test locates Orca resources the same way as `orca-wakatime/test/manifest.test.js`: variable `ORCA_RESOURCES`, then typical AppImage paths. When Orca is absent — `t.skip` with reason, never false PASS.
 
 ```js
 // test/manifest.test.js
@@ -94,12 +97,12 @@ test('manifest przechodzi walidację schematem z zainstalowanej Orki', async (t)
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/manifest.test.js`
 Expected: FAIL — `Cannot find module '../orca-plugin.json'`.
 
-- [ ] **Step 3: Dodaj `package.json`, `.gitignore` i manifest**
+- [ ] **Step 3: Add `package.json`, `.gitignore` i manifest**
 
 ```json
 // package.json
@@ -163,10 +166,10 @@ node_modules/
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/manifest.test.js`
-Expected: PASS (drugi test może być `skipped`, jeśli Orki nie ma na maszynie — to dopuszczalne).
+Expected: PASS (second test may be `skipped` if Orca is not on the machine — that's acceptable).
 
 - [ ] **Step 5: Commit**
 
@@ -177,17 +180,17 @@ git commit -m "feat: manifest and repo scaffold for the headroom savings plugin"
 
 ---
 
-### Task 2: Ustawienia i ich domyślne wartości
+### Task 2: Settings and their default values
 
 **Files:**
 - Create: `src/settings.js`
 - Test: `test/settings.test.js`
 
 **Interfaces:**
-- Consumes: nic.
-- Produces: `SETTING_DEFAULTS`, `normalizeSettings(raw) → { headroomDir, pollSeconds, keepaliveSeconds, orcaCliPath, port, debug }`. Wszystkie moduły biorą konfigurację wyłącznie przez ten obiekt.
+- Consumes: nothing.
+- Produces: `SETTING_DEFAULTS`, `normalizeSettings(raw) → { headroomDir, pollSeconds, keepaliveSeconds, orcaCliPath, port, debug }`. All modules take configuration exclusively from this object.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/settings.test.js
@@ -224,12 +227,12 @@ test('ścieżki są przycinane, a puste traktowane jak brak', () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/settings.test.js`
 Expected: FAIL — `Cannot find module '../src/settings.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/settings.js`**
+- [ ] **Step 3: Implement `src/settings.js`**
 
 ```js
 import { homedir } from 'node:os';
@@ -273,7 +276,7 @@ export function normalizeSettings(raw) {
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/settings.test.js`
 Expected: PASS (4 testy).
@@ -287,7 +290,7 @@ git commit -m "feat: settings normalization with keepalive clamped below the rea
 
 ---
 
-### Task 3: Odczyt i metryki headrooma
+### Task 3: Reading and metrics from headroom
 
 **Files:**
 - Create: `src/sources.js`
@@ -296,7 +299,7 @@ git commit -m "feat: settings normalization with keepalive clamped below the rea
 - Test: `test/sources.test.js`
 
 **Interfaces:**
-- Consumes: nic.
+- Consumes: nothing.
 - Produces:
   - `SUPPORTED_SCHEMA_VERSION = 5`
   - `num(value) → number|null`, `toEpochMs(iso) → number|null`, `share(removed, input) → number|null`
@@ -308,7 +311,7 @@ git commit -m "feat: settings normalization with keepalive clamped below the rea
   - `readSnapshot({ dir, now }) → Promise<Snapshot>`
   - `Snapshot` = `{ mode: 'proxy'|'ledger-only'|'missing', schemaVersion, warnings: string[], headline: { tokensRemoved, inputTokens, percent, liveTokens, liveEvents }, compressionUsd, cache: { savingsUsd, readTokens, requests, hitRequests, hitRate }|null, session: { requests, tokensSaved, compressionUsd, startedAt, lastActivityAt }|null, models: Array<{ model, tokensRemoved, inputTokens, percent, compressionUsd }>, clients: Array<{ client, tokensRemoved, calls }>, history: Array<{ ts, tokensRemoved, compressionUsd }>, lastActivityMs, fileMtimeMs, generatedAt }`
 
-- [ ] **Step 1: Dodaj fixture'y (odkażone kopie realnych plików)**
+- [ ] **Step 1: Add fixture'y (sanitized copies of real files)**
 
 ```json
 // test/fixtures/proxy_savings.json
@@ -353,7 +356,7 @@ git commit -m "feat: settings normalization with keepalive clamped below the rea
 }
 ```
 
-Ostatnia linia jest celowo urwana — test dowodzi, że parser ją ignoruje zamiast się wywalić:
+The last line is intentionally truncated — test proves the parser ignores it instead of crashing:
 
 ```
 {"v":1,"ts":"2026-08-31T09:20:00.000000+00:00","before":40000,"after":38000,"saved":2000,"cost_usd":0.01,"model":"claude-opus-5","client":"claude-code","source":"proxy","pid":1}
@@ -361,7 +364,7 @@ Ostatnia linia jest celowo urwana — test dowodzi, że parser ją ignoruje zami
 {"v":1,"ts":"2026-08-31T10:48:00.000000+00:00","before":1000,"after":9
 ```
 
-- [ ] **Step 2: Napisz failujący test**
+- [ ] **Step 2: Write failing test**
 
 ```js
 // test/sources.test.js
@@ -480,12 +483,12 @@ test('share zwraca null zamiast dzielić przez zero', () => {
 });
 ```
 
-- [ ] **Step 3: Uruchom test i potwierdź, że pada**
+- [ ] **Step 3: Run test and confirm it fails**
 
 Run: `node --test test/sources.test.js`
 Expected: FAIL — `Cannot find module '../src/sources.js'`.
 
-- [ ] **Step 4: Zaimplementuj `src/sources.js`**
+- [ ] **Step 4: Implement `src/sources.js`**
 
 ```js
 import { readFile, stat } from 'node:fs/promises';
@@ -780,10 +783,10 @@ export async function readSnapshot({ dir, now = Date.now() }) {
 }
 ```
 
-- [ ] **Step 5: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 5: Run test and confirm it passes**
 
 Run: `node --test test/sources.test.js`
-Expected: PASS (11 testów).
+Expected: PASS (11 tests).
 
 - [ ] **Step 6: Commit**
 
@@ -794,7 +797,7 @@ git commit -m "feat: headroom savings metrics with ledger top-up and schema guar
 
 ---
 
-### Task 4: Formatowanie liczb, notyfikacji i statusu
+### Task 4: Formatting numbers, notifications and status
 
 **Files:**
 - Create: `src/format.js`
@@ -802,9 +805,9 @@ git commit -m "feat: headroom savings metrics with ledger top-up and schema guar
 
 **Interfaces:**
 - Consumes: `Snapshot` z Taska 3.
-- Produces: `formatTokens(n) → string`, `formatUsd(n) → string|null`, `formatPercent(n) → string|null`, `formatSummary(snapshot) → { title, body }`, `formatStatus(state) → { title, body }`, gdzie `state = { snapshot, url, port, cliPath, lastError, settings }`. Oba wyniki respektują limity hosta: `title` ≤ 120, `body` ≤ 1000 znaków.
+- Produces: `formatTokens(n) → string`, `formatUsd(n) → string|null`, `formatPercent(n) → string|null`, `formatSummary(snapshot) → { title, body }`, `formatStatus(state) → { title, body }`, where `state = { snapshot, url, port, cliPath, lastError, settings }`. Both results respect host limits: `title` ≤ 120, `body` ≤ 1000 characters.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/format.test.js
@@ -866,12 +869,12 @@ test('status wymienia port, URL, CLI i wiek pliku', () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/format.test.js`
 Expected: FAIL — `Cannot find module '../src/format.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/format.js`**
+- [ ] **Step 3: Implement `src/format.js`**
 
 ```js
 const UNITS = [
@@ -954,10 +957,10 @@ export function formatStatus({ snapshot, url, port, cliPath, lastError, now = Da
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/format.test.js`
-Expected: PASS (5 testów).
+Expected: PASS (5 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -968,17 +971,17 @@ git commit -m "feat: notification and status formatting within host length limit
 
 ---
 
-### Task 5: Obserwator plików odporny na podmianę inode'a
+### Task 5: File watcher resilient to inode replacement'a
 
 **Files:**
 - Create: `src/watcher.js`
 - Test: `test/watcher.test.js`
 
 **Interfaces:**
-- Consumes: nic.
+- Consumes: nothing.
 - Produces: `createWatcher({ dir, file, onChange, debounceMs = 250, pollSeconds = 5 }) → { stop(), poke() }`.
 
-- [ ] **Step 1: Napisz failujący test — dowód, że watch na katalogu łapie `rename`**
+- [ ] **Step 1: Write failing test — proof that directory watch catches `rename`**
 
 ```js
 // test/watcher.test.js
@@ -1049,12 +1052,12 @@ test('stop() ucisza obserwatora na dobre', async () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/watcher.test.js`
 Expected: FAIL — `Cannot find module '../src/watcher.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/watcher.js`**
+- [ ] **Step 3: Implement `src/watcher.js`**
 
 ```js
 import { watch } from 'node:fs';
@@ -1118,7 +1121,7 @@ export function createWatcher({ dir, file, onChange, debounceMs = 250, pollSecon
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/watcher.test.js`
 Expected: PASS (3 testy).
@@ -1132,17 +1135,17 @@ git commit -m "feat: directory watcher that survives headroom's tmp+rename write
 
 ---
 
-### Task 6: Publikacja URL dashboardu w katalogu stanu
+### Task 6: Publishing dashboard URL in state directory
 
 **Files:**
 - Create: `src/url-state.js`
 - Test: `test/url-state.test.js`
 
 **Interfaces:**
-- Consumes: nic.
+- Consumes: nothing.
 - Produces: `stateDir(env) → string`, `dashboardUrlPath(env) → string`, `writeDashboardUrl(url, env) → Promise<string>`, `removeDashboardUrl(env) → Promise<void>`. Katalog `orca-headroom` pod `$XDG_STATE_HOME` lub `~/.local/state`; plik `dashboard.url` z trybem 0600.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/url-state.test.js
@@ -1177,12 +1180,12 @@ test('URL zapisywany jest z trybem 0600 i usuwalny idempotentnie', async () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/url-state.test.js`
 Expected: FAIL — `Cannot find module '../src/url-state.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/url-state.js`**
+- [ ] **Step 3: Implement `src/url-state.js`**
 
 ```js
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -1216,7 +1219,7 @@ export async function removeDashboardUrl(env = process.env) {
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/url-state.test.js`
 Expected: PASS (2 testy).
@@ -1230,7 +1233,7 @@ git commit -m "feat: publish the dashboard URL to the XDG state dir"
 
 ---
 
-### Task 7: Serwer dashboardu na loopbacku z SSE
+### Task 7: Dashboard server on loopback with SSE
 
 **Files:**
 - Create: `src/server.js`
@@ -1240,7 +1243,7 @@ git commit -m "feat: publish the dashboard URL to the XDG state dir"
 - Consumes: `Snapshot` z Taska 3.
 - Produces: `createDashboardServer({ token, dashboardDir, getSnapshot, host = '127.0.0.1', port = 0 }) → { listen(): Promise<{ port, url }>, close(): Promise<void>, broadcast(snapshot): void, clientCount(): number, url(): string|null }`, `MAX_SSE_CLIENTS = 8`, `createToken() → string`.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/server.test.js
@@ -1320,12 +1323,12 @@ test('nadmiarowi klienci SSE są odrzucani z 503', async () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/server.test.js`
 Expected: FAIL — `Cannot find module '../src/server.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/server.js`**
+- [ ] **Step 3: Implement `src/server.js`**
 
 ```js
 import { randomBytes } from 'node:crypto';
@@ -1427,10 +1430,10 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/server.test.js`
-Expected: PASS (5 testów). Test „strona dashboardu" wymaga `src/dashboard/index.html` z Taska 8 — jeśli wykonujesz zadania w kolejności, ten jeden test na tym etapie pada na 404. Wtedy zaimplementuj Task 8 i uruchom oba pakiety testów razem.
+Expected: PASS (5 tests). Test „strona dashboardu" wymaga `src/dashboard/index.html` z Taska 8 — jeśli wykonujesz zadania w kolejności, ten jeden test na tym etapie pada na 404. Wtedy zaimplementuj Task 8 i uruchom oba pakiety testów razem.
 
 - [ ] **Step 5: Commit**
 
@@ -1441,7 +1444,7 @@ git commit -m "feat: loopback dashboard server with token-gated SSE"
 
 ---
 
-### Task 8: Assety dashboardu
+### Task 8: Dashboard assets
 
 **Files:**
 - Create: `src/dashboard/index.html`
@@ -1453,7 +1456,7 @@ git commit -m "feat: loopback dashboard server with token-gated SSE"
 - Consumes: `/api/stats` i `/api/stream` z Taska 7, kształt `Snapshot` z Taska 3.
 - Produces: statyczne assety serwowane przez workera. `app.js` renderuje headline, paski per model, wiersz cache, wiersz sesji, sparkline z `history[]` i banery ostrzeżeń; tryb `compact`/`detailed` trzyma w `localStorage` pod kluczem `orca-headroom-density`.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/dashboard.test.js
@@ -1489,12 +1492,12 @@ test('brakujące wartości ukrywają element, nie renderują zera', () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/dashboard.test.js`
 Expected: FAIL — `ENOENT` na `src/dashboard/index.html`.
 
-- [ ] **Step 3: Zaimplementuj assety**
+- [ ] **Step 3: Implement assety**
 
 ```html
 <!-- src/dashboard/index.html -->
@@ -1771,7 +1774,7 @@ stream.addEventListener('message', (event) => {
 - [ ] **Step 4: Uruchom testy i potwierdź, że przechodzą**
 
 Run: `node --test test/dashboard.test.js test/server.test.js`
-Expected: PASS (5 + 5 testów).
+Expected: PASS (5 + 5 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1782,17 +1785,17 @@ git commit -m "feat: dashboard assets with density toggle, per-model bars and hi
 
 ---
 
-### Task 9: Wykrycie CLI Orki i otwarcie dashboardu
+### Task 9: Detecting Orca CLI and opening dashboard
 
 **Files:**
 - Create: `src/cli.js`
 - Test: `test/cli.test.js`
 
 **Interfaces:**
-- Consumes: nic.
+- Consumes: nothing.
 - Produces: `findOrcaCli({ settingPath, env, exists }) → string|null`, `openInOrcaBrowser({ cliPath, url, cwd, spawnFn, timeoutMs }) → Promise<{ ok: boolean, error?: string }>`. Kolejność wykrywania: ustawienie → `PATH` → shim `<XDG_CONFIG_HOME|~/.config>/orca/linux-orca-cli-shim/orca`.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/cli.test.js
@@ -1867,12 +1870,12 @@ test('niezerowy kod wyjścia wraca jako błąd z treścią stderr', async () => 
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/cli.test.js`
 Expected: FAIL — `Cannot find module '../src/cli.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/cli.js`**
+- [ ] **Step 3: Implement `src/cli.js`**
 
 ```js
 import { spawn as nodeSpawn } from 'node:child_process';
@@ -1941,10 +1944,10 @@ export function openInOrcaBrowser({ cliPath, url, cwd, spawnFn = nodeSpawn, time
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/cli.test.js`
-Expected: PASS (6 testów).
+Expected: PASS (6 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1955,7 +1958,7 @@ git commit -m "feat: locate the orca CLI and open the dashboard in Orca's browse
 
 ---
 
-### Task 10: Keepalive workera
+### Task 10: Worker keepalive
 
 **Files:**
 - Create: `src/keepalive.js`
@@ -1965,7 +1968,7 @@ git commit -m "feat: locate the orca CLI and open the dashboard in Orca's browse
 - Consumes: `hostCall(method, params)` z kontekstu pluginu.
 - Produces: `startKeepalive({ hostCall, seconds, log, setIntervalFn, clearIntervalFn }) → { stop(), intervalMs }`.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/keepalive.test.js
@@ -2026,12 +2029,12 @@ test('błąd host calla jest logowany, nie rzucany', async () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/keepalive.test.js`
 Expected: FAIL — `Cannot find module '../src/keepalive.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/keepalive.js`**
+- [ ] **Step 3: Implement `src/keepalive.js`**
 
 ```js
 import { KEEPALIVE_MAX_SECONDS, KEEPALIVE_MIN_SECONDS } from './settings.js';
@@ -2066,7 +2069,7 @@ export function startKeepalive({
 }
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/keepalive.test.js`
 Expected: PASS (3 testy).
@@ -2080,7 +2083,7 @@ git commit -m "feat: keepalive host call so the dashboard survives idle reaping"
 
 ---
 
-### Task 11: Panel-launcher w sidebarze
+### Task 11: Panel-launcher in sidebar
 
 **Files:**
 - Create: `panel/index.html`
@@ -2090,7 +2093,7 @@ git commit -m "feat: keepalive host call so the dashboard survives idle reaping"
 - Consumes: mostek panelu hosta — `postMessage({ type: 'orca-panel-action', requestId, action, params })`, odpowiedź `{ type: 'orca-panel-action-result', requestId, ok, value | errorCode, error }`.
 - Produces: statyczny HTML panelu. Wywołuje wyłącznie `workspace.readContext` i `terminal.sendText`.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/panel.test.js
@@ -2133,12 +2136,12 @@ test('panel nie pollinguje hosta', () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/panel.test.js`
 Expected: FAIL — `ENOENT` na `panel/index.html`.
 
-- [ ] **Step 3: Zaimplementuj `panel/index.html`**
+- [ ] **Step 3: Implement `panel/index.html`**
 
 ```html
 <!doctype html>
@@ -2265,10 +2268,10 @@ loadTerminals();
 </html>
 ```
 
-- [ ] **Step 4: Uruchom test i potwierdź, że przechodzi**
+- [ ] **Step 4: Run test and confirm it passes**
 
 Run: `node --test test/panel.test.js`
-Expected: PASS (5 testów).
+Expected: PASS (5 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -2279,7 +2282,7 @@ git commit -m "feat: static sidebar panel that launches the dashboard through a 
 
 ---
 
-### Task 12: Wejście pluginu i spięcie wszystkiego
+### Task 12: Plugin entry and wiring everything
 
 **Files:**
 - Create: `src/index.js`
@@ -2289,7 +2292,7 @@ git commit -m "feat: static sidebar panel that launches the dashboard through a 
 - Consumes: `normalizeSettings` (Task 2), `readSnapshot` (Task 3), `formatSummary`/`formatStatus` (Task 4), `createWatcher` (Task 5), `writeDashboardUrl`/`removeDashboardUrl` (Task 6), `createDashboardServer`/`createToken` (Task 7), `findOrcaCli`/`openInOrcaBrowser` (Task 9), `startKeepalive` (Task 10).
 - Produces: `export default async function activate(context)`. `context` = `{ commands: { register(id, handler) }, events: { on(event, handler) }, host: { call(method, params) }, grantedCapabilities: string[], log(message) }`. Klucze `storage`: `worktrees` (mapa `worktreeId → path`), `lastPort`, `lastSnapshotTokens`.
 
-- [ ] **Step 1: Napisz failujący test**
+- [ ] **Step 1: Write failing test**
 
 ```js
 // test/index.test.js
@@ -2404,12 +2407,12 @@ test('deactivate zamyka serwer i sprząta plik z URL-em', async () => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/index.test.js`
 Expected: FAIL — `Cannot find module '../src/index.js'`.
 
-- [ ] **Step 3: Zaimplementuj `src/index.js`**
+- [ ] **Step 3: Implement `src/index.js`**
 
 ```js
 import { dirname, join } from 'node:path';
@@ -2602,7 +2605,7 @@ git commit -m "feat: plugin entry wiring dashboard, commands, events and keepali
 
 ---
 
-### Task 13: Harness i kontrakt z prawdziwym hostem Orki
+### Task 13: Harness and contract with real Orca host
 
 **Files:**
 - Create: `tools/harness.mjs`
@@ -2612,7 +2615,7 @@ git commit -m "feat: plugin entry wiring dashboard, commands, events and keepali
 - Consumes: `src/index.js` (Task 12), `orca-plugin.json` (Task 1).
 - Produces: `tools/harness.mjs` forkujący `plugin-host-entry.js` z **zainstalowanej** Orki i mówiący jej protokołem (`init`, `invokeCommand`, `deliverEvent`, `hostCall`/`hostResult`, `shutdown`). Eksport `runHarness({ resources, capabilities }) → Promise<{ commands, hostCalls, invoke, deliver, shutdown }>`.
 
-- [ ] **Step 1: Napisz failujący test kontraktowy**
+- [ ] **Step 1: Write failing test kontraktowy**
 
 ```js
 // test/host-contract.test.js
@@ -2667,12 +2670,12 @@ test('keepalive woła hosta w oknie krótszym niż próg reapa', async (t) => {
 });
 ```
 
-- [ ] **Step 2: Uruchom test i potwierdź, że pada**
+- [ ] **Step 2: Run test and confirm it fails**
 
 Run: `node --test test/host-contract.test.js`
 Expected: FAIL — `Cannot find module '../tools/harness.mjs'`.
 
-- [ ] **Step 3: Zaimplementuj `tools/harness.mjs`**
+- [ ] **Step 3: Implement `tools/harness.mjs`**
 
 ```js
 import { fork } from 'node:child_process';
@@ -2811,7 +2814,7 @@ Run: `node --test test/host-contract.test.js`
 Expected: PASS albo `skipped` z powodem, jeśli Orki nie ma na maszynie.
 
 Run: `node tools/harness.mjs`
-Expected: wypisane trzy zarejestrowane komendy, wynik `headroom.status` i lista host calli zawierająca `settings.get`, `storage.get`, `notifications.show`.
+Expected: wypisane trzy zarejestrowane commands, wynik `headroom.status` i lista host calli zawierająca `settings.get`, `storage.get`, `notifications.show`.
 
 - [ ] **Step 5: Commit**
 
@@ -2822,7 +2825,7 @@ git commit -m "test: host contract against the real Orca plugin worker host"
 
 ---
 
-### Task 14: README i weryfikacja końcowa
+### Task 14: README and final verification
 
 **Files:**
 - Create: `README.md`
@@ -2832,7 +2835,7 @@ git commit -m "test: host contract against the real Orca plugin worker host"
 - Consumes: wszystko powyżej.
 - Produces: README opisujący instalację, sześć capabilities wiersz po wierszu, keepalive, ograniczenia panelu i definicje metryk.
 
-- [ ] **Step 1: Napisz README**
+- [ ] **Step 1: Write README**
 
 README musi zawierać, bez owijania:
 
@@ -2840,7 +2843,7 @@ README musi zawierać, bez owijania:
 - tabelę „capability → dlaczego jest potrzebna" dla wszystkich sześciu
 - akapit o tym, że worker jest zaufanym kodem Node **nasłuchującym na sockecie** `127.0.0.1`, bo API v0 nie ma `net:listen` ani `process:exec`, którymi dałoby się to zawęzić
 - akapit o keepalive: `settings.get` co 120 s, bo host reapuje bezczynnego workera po 300 s
-- sekcję „Known limits of host API v1": brak `statusBar`, panel bez kanału do workera, `workspace.readContext` bez ścieżki, komendy bez kontekstu worktree
+- sekcję „Known limits of host API v1": brak `statusBar`, panel bez kanału do workera, `workspace.readContext` bez ścieżki, commands bez kontekstu worktree
 - zdanie, że plugin nigdy nie pisze do `~/.headroom`, oraz zastrzeżenie, że `headroom savings` uruchomione z przycisku panelu jest ścieżką odczytu headrooma, która może skompaktować jego własny ledger
 - instrukcję instalacji z lokalnej ścieżki i informację, że w Orce trzeba włączyć system pluginów (`pluginSystemEnabled`)
 
@@ -2898,7 +2901,7 @@ git commit -m "docs: README with capability rationale and host API limits"
 | --- | --- |
 | §3 ograniczenia platformy (panel, hash, reap, dev watcher, CLI) | Task 1 (manifest), 10 (keepalive), 11 (panel), 13 (kontrakt) |
 | §4 dane i definicje metryk | Task 3 |
-| §4.4 doliczanie z ledgera | Task 3, test „doliczane są wyłącznie zdarzenia świeższe…" |
+| §4.4 doliczanie z ledgera | Task 3, test „doliczane są wyłącznie events świeższe…" |
 | §4.6 rozjazd dwóch pól z dolarem | Task 3, test „brak pola z dolarem ukrywa dolara" |
 | §5.1 watch katalogu | Task 5 |
 | §5.2 serwer, token, port | Task 7 |
@@ -2908,7 +2911,7 @@ git commit -m "docs: README with capability rationale and host API limits"
 | §5.6 ustawienia | Task 2 |
 | §6 treść dashboardu | Task 8 |
 | §7 panel | Task 11 |
-| §8 komendy | Task 12 |
+| §8 commands | Task 12 |
 | §9 błędy i stany brzegowe | Task 3 (dane), 7 (limit SSE, 404), 11 (sesja, brak terminali), 12 (brak serwera, brak CLI, retry portu) |
 | §10 testy | każde zadanie + Task 13 |
 | §12 kryteria akceptacji | Task 14 kroki 2–4 |
