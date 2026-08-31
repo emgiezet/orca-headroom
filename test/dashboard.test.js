@@ -9,34 +9,85 @@ const CSS = readFileSync(new URL('../src/dashboard/app.css', import.meta.url), '
 const JS = readFileSync(new URL('../src/dashboard/app.js', import.meta.url), 'utf8');
 
 test('dashboard nie ładuje niczego z sieci poza własnym originem', () => {
-  // Check for scheme+authority URLs, excluding line-start comments
-  const urlInCode = (text) => {
-    // Remove JS comments first
-    const withoutComments = text.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-    // Check for http://, https://, or // (scheme-relative)
-    return /(?:https?:)?\/\//.test(withoutComments);
+  // Whitelist: legitimate same-origin relative paths used by dashboard
+  const ALLOWED_PATHS = ['api/stats', 'api/stream', 'app.js', 'app.css'];
+  
+  // Detect external URLs: http://, https://, ws://, wss://, data:, and scheme-relative //
+  // This runs on raw source, so it catches URLs in strings, attributes, and code
+  const detectExternalUrls = (text, allowedPaths = []) => {
+    const violations = [];
+    
+    // Match scheme URLs and scheme-relative URLs
+    // Matches: http://, https://, ws://, wss://, //host, and data: (without //)
+    const urlPattern = /(?:https?|wss?):\/\/[^\s'")<>]+|data:[^\s'")<>]+|\/\/[a-zA-Z0-9][\w.-]*[^\s'")<>]*/g;
+    
+    for (const match of text.matchAll(urlPattern)) {
+      const url = match[0];
+      
+      // Check if this URL is an allowed relative path
+      const isAllowed = allowedPaths.some((allowed) => url === allowed || url === `"${allowed}"` || url === `'${allowed}'`);
+      
+      if (!isAllowed) {
+        violations.push(url);
+      }
+    }
+    
+    return violations;
   };
   
-  assert.equal(urlInCode(HTML), false, 'external URL in HTML');
-  assert.equal(urlInCode(CSS), false, 'external URL in CSS');
-  assert.equal(urlInCode(JS), false, 'external URL in JS');
+  // Self-check: verify detector catches forbidden patterns
+  const testCases = [
+    { code: 'fetch("//cdn.example/x")', shouldDetect: true, desc: 'scheme-relative URL' },
+    { code: 'fetch("http://127.0.0.1.evil.example/")', shouldDetect: true, desc: 'lookalike host' },
+    { code: 'new WebSocket("ws://example.com")', shouldDetect: true, desc: 'WebSocket URL' },
+    { code: 'fetch("data:text/plain,evil")', shouldDetect: true, desc: 'data: URL' },
+    { code: 'fetch("api/stats")', shouldDetect: false, desc: 'allowed relative path' },
+    { code: '// comment with http://example.com', shouldDetect: true, desc: 'URL in comment' },
+  ];
   
-  // Verify HTML src/href are same-origin or relative
+  for (const testCase of testCases) {
+    const detected = detectExternalUrls(testCase.code, ALLOWED_PATHS);
+    if (testCase.shouldDetect) {
+      assert.equal(detected.length > 0, true, `detector should flag: ${testCase.desc} in "${testCase.code}"`);
+    } else {
+      assert.equal(detected.length, 0, `detector should allow: ${testCase.desc} in "${testCase.code}"`);
+    }
+  }
+  
+  // Check all three asset files
+  const htmlViolations = detectExternalUrls(HTML, ALLOWED_PATHS);
+  assert.equal(htmlViolations.length, 0, `external URLs in HTML: ${htmlViolations.join(', ')}`);
+  
+  const cssViolations = detectExternalUrls(CSS, ALLOWED_PATHS);
+  assert.equal(cssViolations.length, 0, `external URLs in CSS: ${cssViolations.join(', ')}`);
+  
+  const jsViolations = detectExternalUrls(JS, ALLOWED_PATHS);
+  assert.equal(jsViolations.length, 0, `external URLs in JS: ${jsViolations.join(', ')}`);
+  
+  // Verify HTML src/href are same-origin or whitelisted
   const srcHrefRegex = /(?:src|href)=["']([^"']+)["']/g;
   for (const match of HTML.matchAll(srcHrefRegex)) {
     const url = match[1];
-    assert.equal(url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//'), false, `external resource: ${url}`);
+    const isAllowed = ALLOWED_PATHS.includes(url);
+    const isExternal = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//');
+    assert.equal(isExternal && !isAllowed, false, `external HTML resource: ${url}`);
   }
   
   // Verify CSS has no @import or url() with external resources
   const cssUrlRegex = /(?:@import|url\()\s*["']?([^"')]+)["']?\)?/g;
   for (const match of CSS.matchAll(cssUrlRegex)) {
     const url = match[1];
-    assert.equal(url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//'), false, `external CSS resource: ${url}`);
+    const isExternal = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//');
+    assert.equal(isExternal, false, `external CSS resource: ${url}`);
   }
   
-  // No external scripts beyond app.js
-  assert.equal(/<script[^>]+src=/.test(HTML.replace('src="app.js"', '')), false, 'external script tag');
+  // No external scripts beyond whitelisted
+  const scriptSrcRegex = /<script[^>]+src=["']([^"']+)["']/g;
+  for (const match of HTML.matchAll(scriptSrcRegex)) {
+    const url = match[1];
+    const isAllowed = ALLOWED_PATHS.includes(url);
+    assert.equal(isAllowed, true, `external script: ${url}`);
+  }
 });
 test('dashboard konsumuje SSE i endpoint statystyk relatywnie', () => {
   assert.match(JS, /EventSource\('api\/stream'\)|EventSource\("api\/stream"\)/);
