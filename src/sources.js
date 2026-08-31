@@ -221,7 +221,6 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
         lastActivityMs: null,
         fileMtimeMs,
         generatedAt: now,
-        _rawProxyView: null,
       };
     }
     const ledger = aggregateLedger(events, { now });
@@ -245,7 +244,6 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
       lastActivityMs: ledger.events.length > 0 ? ledger.events.reduce((max, e) => Math.max(max, e.ts), -Infinity) : null,
       fileMtimeMs,
       generatedAt: now,
-      _rawProxyView: null,
     };
   }
 
@@ -276,7 +274,6 @@ export function mergeSnapshot({ proxy, events = [], now = Date.now(), fileMtimeM
     lastActivityMs: fresh.length > 0 ? fresh.reduce((max, e) => Math.max(max, e.ts), proxy.lastActivityMs ?? -Infinity) : proxy.lastActivityMs,
     fileMtimeMs,
     generatedAt: now,
-    _rawProxyView: proxy,
   };
 }
 
@@ -289,13 +286,9 @@ async function readTextIfPresent(path) {
     throw error;
   }
 }
-
-export async function readSnapshot({ dir, previousSnapshot = null, now = Date.now() }) {
+export async function readSnapshot({ dir, previousProxy = null, now = Date.now() }) {
   const proxyPath = join(dir, PROXY_FILE);
   const ledgerPath = join(dir, LEDGER_FILE);
-  
-  // Extract previous proxy view if available
-  const previousProxy = previousSnapshot?._rawProxyView ?? null;
   
   let proxyText = null;
   let proxyReadError = null;
@@ -339,7 +332,8 @@ export async function readSnapshot({ dir, previousSnapshot = null, now = Date.no
     snapshot.warnings = [...snapshot.warnings, 'proxy-unparsable'];
   }
   
-  return snapshot;
+  // Return both snapshot and the proxy view for retention
+  return { snapshot, proxyView: proxy };
 }
 
 
@@ -348,20 +342,20 @@ export async function readSnapshot({ dir, previousSnapshot = null, now = Date.no
  * ENOENT/ENOTDIR are treated as genuine absence, not errors.
  */
 export function createSnapshotReader({ dir }) {
-  let lastSnapshot = null;
+  let lastProxy = null;  // Store proxy view in closure, not on snapshot
   
   return {
     async read({ now = Date.now() } = {}) {
-      const snapshot = await readSnapshot({ dir, previousSnapshot: lastSnapshot, now });
+      const { snapshot, proxyView } = await readSnapshot({ dir, previousProxy: lastProxy, now });
       
-      // Update lastSnapshot if this is a successful proxy read (no proxy-unparsable warning)
+      // Update lastProxy if this is a successful proxy read (no proxy-unparsable warning)
       if (snapshot.mode === 'proxy' && !snapshot.warnings.includes('proxy-unparsable')) {
-        lastSnapshot = snapshot;
+        lastProxy = proxyView;
       } else if (snapshot.mode === 'missing' || snapshot.mode === 'ledger-only') {
         // Genuine absence or ledger-only mode - clear the retained state
-        lastSnapshot = null;
+        lastProxy = null;
       }
-      // If mode is 'proxy' with 'proxy-unparsable', lastSnapshot stays unchanged (retained)
+      // If mode is 'proxy' with 'proxy-unparsable', lastProxy stays unchanged (retained)
       
       return snapshot;
     }
