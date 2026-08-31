@@ -489,18 +489,20 @@ test('OPEN_SNIPPET uses runtime URL resolution — path with spaces', () => {
     const urlFile = join(headroomDir, 'dashboard.url');
     writeFileSync(urlFile, 'http://127.0.0.1:9999/dash');
     
+    // Create fake orca executable in tempDir
+    const fakeOrcaDir = join(tempDir, 'bin');
+    mkdirSync(fakeOrcaDir);
+    const fakeOrcaPath = join(fakeOrcaDir, 'orca');
+    writeFileSync(fakeOrcaPath, '#!/bin/sh\necho "$@"\n', { mode: 0o755 });
+    
     const match = SCRIPT_FULL.match(/const OPEN_SNIPPET = '([^']+)'/);
     const snippet = match[1];
     
-    const result = spawnSync('/bin/sh', ['-c', `export XDG_STATE_HOME="${stateDir}"; ${snippet}`], { encoding: 'utf8' });
+    const result = spawnSync('/bin/sh', ['-c', `export PATH="${fakeOrcaDir}:$PATH"; export XDG_STATE_HOME="${stateDir}"; ${snippet}`], { encoding: 'utf8' });
     
-    // Command may succeed (orca browser goto...) or fail (invalid command), but snippet should contain the right structure
+    // Verify fake orca was called
     const output = result.stdout + result.stderr;
-    const hasOrcaCommand = /orca.*browser.*goto/.test(output) || /browser.*goto/.test(output);
-    const hasFallback = /dashboard nie dziala/.test(output);
-    
-    // Either the command structure appears, or the fallback runs (or both)
-    assert.ok(hasOrcaCommand || hasFallback, 'snippet must attempt orca command or show fallback');
+    assert.match(output, /browser.*goto/, 'should invoke orca browser goto');
     assert.match(output, /127\.0\.0\.1:9999/, 'must use URL from file');
     assert.equal(/:[0-9]{4,5}/.test(snippet), false, 'snippet must not hardcode port');
   } finally {
