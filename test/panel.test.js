@@ -10,11 +10,13 @@ import { createContext, runInContext } from 'node:vm';
 const PANEL = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8');
 const SCRIPT_MATCH = PANEL.match(/<script>([\s\S]*?)<\/script>/);
 const SCRIPT_FULL = SCRIPT_MATCH ? SCRIPT_MATCH[1] : '';
-// Remove the init call to prevent hanging in tests
-const SCRIPT = SCRIPT_FULL.replace(/\nloadTerminals\(\);?\s*$/, '');
+
+// Extract element IDs from the actual panel HTML
+const ID_MATCHES = [...PANEL.matchAll(/\bid=["']([^"']+)["']/g)];
+const REAL_ELEMENT_IDS = new Set(ID_MATCHES.map(m => m[1]));
 
 // Extract call() function for isolated allowlist tests
-const callFunctionMatch = SCRIPT.match(/function call\(action, params\) \{[\s\S]*?\n\}/);
+const callFunctionMatch = SCRIPT_FULL.match(/function call\(action, params\) \{[\s\S]*?\n\}/);
 const callFunction = callFunctionMatch ? callFunctionMatch[0] : '';
 
 /**
@@ -49,7 +51,13 @@ function createFullPanelSandbox() {
   
   const sandbox = {
     document: {
-      getElementById: (id) => mockElement(id),
+      getElementById: (id) => {
+        // Only return elements that actually exist in the panel HTML
+        if (!REAL_ELEMENT_IDS.has(id)) {
+          return null;
+        }
+        return mockElement(id);
+      },
       createElement: (tag) => {
         if (tag === 'option') {
           return {
@@ -80,9 +88,6 @@ function createFullPanelSandbox() {
   
   const ctx = createContext(sandbox);
   
-  // Run the full script (without the init call)
-  runInContext(SCRIPT, ctx);
-  
   // Helper to simulate incoming messages from the host
   const simulateMessage = (data) => {
     for (const handler of messageListeners) {
@@ -90,6 +95,13 @@ function createFullPanelSandbox() {
     }
   };
   
+  // Run the full script including the init loadTerminals() call
+  // This runs synchronously up to the loadTerminals() call at the end,
+  // which will post a message that we need to handle
+  runInContext(SCRIPT_FULL, ctx);
+  
+  // The init loadTerminals() call will have posted a workspace.readContext request
+  // Return the context and helpers; tests must handle the init message
   return { ctx, nodes, messages, simulateMessage };
 }
 
@@ -211,9 +223,47 @@ test('panel allows notifications.show', () => {
   assert.equal(messages[0].action, 'notifications.show');
 });
 
+test('full script: production init call runs and can be driven', async () => {
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
+  
+  // The script's trailing loadTerminals() call should have posted a request
+  // Wait a tick for the script to execute
+  await new Promise(resolve => setImmediate(resolve));
+  
+  assert.ok(messages.length > 0, 'production init posted a message');
+  assert.equal(messages[0].action, 'workspace.readContext', 'init call is loadTerminals');
+  
+  const initRequestId = messages[0].requestId;
+  
+  // Respond to the init call with empty terminals
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: initRequestId,
+    ok: true,
+    value: { terminals: [] }
+  });
+  
+  // Wait for the promise to settle and UI to update
+  await new Promise(resolve => setImmediate(resolve));
+  // After init with empty terminals, buttons should be disabled
+  assert.equal(nodes.get('open').disabled, true, 'init with no terminals disables buttons');
+  assert.equal(nodes.get('print').disabled, true);
+});
+
 test('full script: loadTerminals with terminals array — success path end to end', async () => {
   const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
+  // Wait for and handle the init call first
+  await new Promise(resolve => setImmediate(resolve));
+  const initRequestId = messages[0].requestId;
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: initRequestId,
+    ok: true,
+    value: { terminals: [] }
+  });
+  
+  // Now test a fresh loadTerminals call
   messages.length = 0;
   const promise = ctx.loadTerminals();
   
@@ -248,6 +298,15 @@ test('full script: loadTerminals with terminals array — success path end to en
 test('full script: loadTerminals with null context — disables UI', async () => {
   const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
+  // Handle init
+  await new Promise(resolve => setImmediate(resolve));
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: true,
+    value: { terminals: [] }
+  });
+  
   messages.length = 0;
   const promise = ctx.loadTerminals();
   
@@ -270,6 +329,15 @@ test('full script: loadTerminals with null context — disables UI', async () =>
 test('full script: loadTerminals with empty terminals array — disables UI', async () => {
   const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
+  // Handle init
+  await new Promise(resolve => setImmediate(resolve));
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: true,
+    value: { terminals: [] }
+  });
+  
   messages.length = 0;
   const promise = ctx.loadTerminals();
   
@@ -289,6 +357,15 @@ test('full script: loadTerminals with empty terminals array — disables UI', as
 
 test('full script: unavailable error through message handler — session-lost state', async () => {
   const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
+  
+  // Handle init
+  await new Promise(resolve => setImmediate(resolve));
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: true,
+    value: { terminals: [] }
+  });
   
   messages.length = 0;
   const promise = ctx.loadTerminals();
@@ -319,22 +396,20 @@ test('full script: unavailable error through message handler — session-lost st
 test('full script: other error through message handler — does not permanently disable', async () => {
   const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
-  // First, set up with terminals so buttons are enabled
-  messages.length = 0;
-  let promise = ctx.loadTerminals();
+  // Handle init with terminals so buttons start enabled
+  await new Promise(resolve => setImmediate(resolve));
   simulateMessage({
     type: 'orca-panel-action-result',
     requestId: messages[0].requestId,
     ok: true,
     value: { terminals: [{ id: 't1' }] }
   });
-  await promise;
   
   assert.equal(nodes.get('open').disabled, false, 'initially enabled');
   
   // Now trigger a different error
   messages.length = 0;
-  promise = ctx.loadTerminals();
+  const promise = ctx.loadTerminals();
   simulateMessage({
     type: 'orca-panel-action-result',
     requestId: messages[0].requestId,
@@ -343,11 +418,7 @@ test('full script: other error through message handler — does not permanently 
     error: 'Too many requests'
   });
   
-  try {
-    await promise;
-  } catch (e) {
-    // Expected
-  }
+  await promise;
   
   // Buttons should not be permanently disabled (only unavailable does that)
   assert.equal(nodes.get('open').disabled, false, 'buttons remain enabled');
@@ -355,7 +426,17 @@ test('full script: other error through message handler — does not permanently 
 });
 
 test('full script: sendToTerminal never sends with empty terminalId', async () => {
-  const { ctx, nodes, messages } = createFullPanelSandbox();
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
+  
+  // Handle init
+  await new Promise(resolve => setImmediate(resolve));
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: true,
+    value: { terminals: [] }
+  });
+  await new Promise(resolve => setImmediate(resolve));
   
   nodes.get('terminal').value = '';
   
@@ -365,6 +446,19 @@ test('full script: sendToTerminal never sends with empty terminalId', async () =
   const sends = messages.filter(m => m.action === 'terminal.sendText');
   assert.equal(sends.length, 0, 'no terminal.sendText with empty terminalId');
   assert.match(nodes.get('status').textContent, /Wybierz terminal/);
+});
+
+test('fake DOM returns null for non-existent element IDs', () => {
+  const { ctx } = createFullPanelSandbox();
+  
+  // Real elements should work
+  assert.ok(ctx.document.getElementById('open'), 'real element "open" exists');
+  assert.ok(ctx.document.getElementById('terminal'), 'real element "terminal" exists');
+  assert.ok(ctx.document.getElementById('status'), 'real element "status" exists');
+  
+  // Non-existent elements should return null
+  assert.equal(ctx.document.getElementById('nonexistent'), null, 'fake element returns null');
+  assert.equal(ctx.document.getElementById('foobar'), null, 'fake element returns null');
 });
 
 test('OPEN_SNIPPET uses runtime URL resolution — missing file shows fallback', () => {
