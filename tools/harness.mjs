@@ -70,14 +70,19 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
     readyResolve = resolve;
     readyReject = reject;
   });
+  let cleanupPromise = null;
+  let listeners = null;
 
   const cleanup = async () => {
-    if (killTimer) {
-      clearTimeout(killTimer);
-      killTimer = null;
-    }
+    clearTimeout(killTimer);
     await rm(tempHeadroomDir, { recursive: true, force: true });
     await rm(tempStateDir, { recursive: true, force: true });
+  };
+
+  const memoizedCleanup = async () => {
+    if (cleanupPromise) return cleanupPromise;
+    cleanupPromise = cleanup();
+    return cleanupPromise;
   };
 
   const fail = async (error) => {
@@ -87,9 +92,15 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
       readyResolve = null;
       readyReject = null;
     }
-    // Always reject pending commands and events
-    for (const { reject } of pendingCommands.values()) reject(error);
-    for (const { reject } of pendingEvents.values()) reject(error);
+    // Always reject pending commands and events, clearing their timers first
+    for (const { reject, timer } of pendingCommands.values()) {
+      clearTimeout(timer);
+      reject(error);
+    }
+    for (const { reject, timer } of pendingEvents.values()) {
+      clearTimeout(timer);
+      reject(error);
+    }
     pendingCommands.clear();
     pendingEvents.clear();
     // Kill child if not already exited
@@ -97,21 +108,32 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
       exited = true;
       child.kill('SIGKILL');
     }
-    // Cleanup temp dirs
-    await cleanup();
+    // Detach listeners
+    if (listeners) {
+      child.off('error', listeners.error);
+      child.off('disconnect', listeners.disconnect);
+      child.off('exit', listeners.exit);
+      child.off('message', listeners.message);
+    }
+    // Cleanup temp dirs (memoized)
+    await memoizedCleanup();
   };
 
   const respond = (callId, value) => child.send({ type: 'hostResult', callId, ok: true, value });
 
-  child.on('error', (error) => fail(error).catch(() => {}));
-  child.on('disconnect', () => fail(new Error('worker disconnected')).catch(() => {}));
-  child.on('exit', (code, signal) => {
+  // Install lifecycle listeners and keep references for later detachment
+  const onError = (error) => fail(error).catch(() => {});
+  const onDisconnect = () => fail(new Error('worker disconnected')).catch(() => {});
+  const onExit = (code, signal) => {
     if (exited) return; // already handled or shutting down
     exited = true;
     fail(new Error(`worker exited: code=${code} signal=${signal}`)).catch(() => {});
-  });
+  };
+  child.on('error', onError);
+  child.on('disconnect', onDisconnect);
+  child.on('exit', onExit);
 
-  child.on('message', (message) => {
+  const onMessage = (message) => {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'fatal') {
       fail(new Error(message.error ?? 'worker fatal')).catch(() => {});
@@ -157,7 +179,11 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
       if (method === 'events.subscribe') return respond(callId, { subscribed: params?.events ?? [] });
       return child.send({ type: 'hostResult', callId, ok: false, errorCode: 'unavailable', error: `harness has no ${method}` });
     }
-  });
+  };
+  child.on('message', onMessage);
+
+  // Store listener references for detachment in fail()
+  listeners = { error: onError, disconnect: onDisconnect, exit: onExit, message: onMessage };
 
   child.send({
     type: 'init',
@@ -183,6 +209,7 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
   return {
     commands,
     hostCalls,
+    store, // Expose for test assertions
     tempHeadroomDir,
     tempStateDir,
     dashboardUrlPath() {
@@ -212,12 +239,12 @@ export async function runHarness({ resources, capabilities, settings = {}, stora
     },
     async shutdown() {
       if (exited) {
-        await cleanup();
+        await memoizedCleanup();
         return;
       }
       return new Promise((resolve) => {
         child.once('exit', async () => {
-          await cleanup();
+          await memoizedCleanup();
           resolve();
         });
         child.send({ type: 'shutdown' });
