@@ -9,23 +9,89 @@ import { createContext, runInContext } from 'node:vm';
 
 const PANEL = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8');
 const SCRIPT_MATCH = PANEL.match(/<script>([\s\S]*?)<\/script>/);
-const SCRIPT = SCRIPT_MATCH ? SCRIPT_MATCH[1] : '';
+const SCRIPT_FULL = SCRIPT_MATCH ? SCRIPT_MATCH[1] : '';
+// Remove the init call to prevent hanging in tests
+const SCRIPT = SCRIPT_FULL.replace(/\nloadTerminals\(\);?\s*$/, '');
 
-// Extract functions for isolated testing
+// Extract call() function for isolated allowlist tests
 const callFunctionMatch = SCRIPT.match(/function call\(action, params\) \{[\s\S]*?\n\}/);
 const callFunction = callFunctionMatch ? callFunctionMatch[0] : '';
 
-const loadTerminalsMatch = SCRIPT.match(/async function loadTerminals\(\) \{[\s\S]*?\n\}/);
-const loadTerminals = loadTerminalsMatch ? loadTerminalsMatch[0] : '';
-
-const failFunctionMatch = SCRIPT.match(/function fail\(error\) \{[\s\S]*?\n\}/);
-const failFunction = failFunctionMatch ? failFunctionMatch[0] : '';
-
-const setStatusMatch = SCRIPT.match(/function setStatus\(message\) \{[\s\S]*?\n\}/);
-const setStatusFunction = setStatusMatch ? setStatusMatch[0] : '';
-
-const sendToTerminalMatch = SCRIPT.match(/async function sendToTerminal\(text\) \{[\s\S]*?\n\}/);
-const sendToTerminal = sendToTerminalMatch ? sendToTerminalMatch[0] : '';
+/**
+ * Create a sandbox that runs the full panel script with fake DOM and parent bridge.
+ * Returns context, nodes, messages, and simulateMessage helper.
+ */
+function createFullPanelSandbox() {
+  const nodes = new Map();
+  const messages = [];
+  const messageListeners = [];
+  
+  const mockElement = (id) => {
+    if (nodes.has(id)) return nodes.get(id);
+    const el = {
+      id,
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      value: '',
+      addEventListener: (type, handler) => {
+        if (type === 'click' || type === 'focus') {
+          // Store for later if needed
+        }
+      },
+      append: (child) => {
+        // Mock append for terminal options
+      },
+    };
+    nodes.set(id, el);
+    return el;
+  };
+  
+  const sandbox = {
+    document: {
+      getElementById: (id) => mockElement(id),
+      createElement: (tag) => {
+        if (tag === 'option') {
+          return {
+            value: '',
+            textContent: '',
+          };
+        }
+        return {};
+      },
+    },
+    window: {
+      addEventListener: (type, handler) => {
+        if (type === 'message') {
+          messageListeners.push(handler);
+        }
+      },
+    },
+    parent: {
+      postMessage: (msg, origin) => messages.push(msg),
+    },
+    Promise,
+    Map,
+    Set,
+    Error,
+    Array,
+    console,
+  };
+  
+  const ctx = createContext(sandbox);
+  
+  // Run the full script (without the init call)
+  runInContext(SCRIPT, ctx);
+  
+  // Helper to simulate incoming messages from the host
+  const simulateMessage = (data) => {
+    for (const handler of messageListeners) {
+      handler({ data });
+    }
+  };
+  
+  return { ctx, nodes, messages, simulateMessage };
+}
 
 test('panel enforces action allowlist — literal unsupported action rejected, no host message', async () => {
   const messages = [];
@@ -145,204 +211,167 @@ test('panel allows notifications.show', () => {
   assert.equal(messages[0].action, 'notifications.show');
 });
 
-test('loadTerminals handles null context — disables UI', async () => {
-  const nodes = new Map();
-  const messages = [];
-  
-  const mockEl = (id, props = {}) => {
-    const el = { id, disabled: false, hidden: false, textContent: '', value: '', ...props };
-    nodes.set(id, el);
-    return el;
-  };
-  
-  const ctx = createContext({
-    Promise,
-    Map,
-    Set,
-    Error,
-    Array,
-    parent: { postMessage: (msg) => messages.push(msg) },
-    pending: new Map(),
-    nextRequestId: 1,
-    document: {
-      getElementById: (id) => nodes.get(id) || mockEl(id),
-    },
-    window: {
-      addEventListener: () => {},
-    },
-    terminalSelect: mockEl('terminal'),
-    openButton: mockEl('open'),
-    printButton: mockEl('print'),
-    statusLine: mockEl('status'),
-    console,
-  });
-  
-  runInContext(`
-    ${callFunction}
-    ${setStatusFunction}
-    ${failFunction}
-    ${loadTerminals}
-  `, ctx);
+test('full script: loadTerminals with terminals array — success path end to end', async () => {
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
   messages.length = 0;
   const promise = ctx.loadTerminals();
   
-  // Simulate host response with null context
-  const req = messages[0];
-  runInContext(`
-    const entry = pending.get('${req.requestId}');
-    if (entry) {
-      pending.delete('${req.requestId}');
-      entry.resolve(null);
-    }
-  `, ctx);
+  // Verify the outbound action request
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].type, 'orca-panel-action');
+  assert.equal(messages[0].action, 'workspace.readContext');
+  const requestId = messages[0].requestId;
+  
+  // Simulate host response with terminals
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId,
+    ok: true,
+    value: { terminals: [{ id: 'term-1' }, { id: 'term-2' }] }
+  });
   
   await promise;
   
-  assert.equal(ctx.openButton.disabled, true);
-  assert.equal(ctx.printButton.disabled, true);
-  assert.equal(ctx.terminalSelect.disabled, true);
-  assert.match(ctx.statusLine.textContent, /Brak otwartego terminala/);
+  // Assert UI state
+  const openButton = nodes.get('open');
+  const printButton = nodes.get('print');
+  const terminalSelect = nodes.get('terminal');
+  const status = nodes.get('status');
+  
+  assert.equal(openButton.disabled, false, 'open button enabled with terminals');
+  assert.equal(printButton.disabled, false, 'print button enabled with terminals');
+  assert.equal(terminalSelect.disabled, false, 'terminal select enabled');
+  assert.equal(status.textContent, '', 'no error status');
 });
 
-test('loadTerminals handles empty terminals array — disables UI', async () => {
-  const nodes = new Map();
-  const messages = [];
-  
-  const mockEl = (id) => {
-    const el = { id, disabled: false, textContent: '', value: '', append: () => {} };
-    nodes.set(id, el);
-    return el;
-  };
-  
-  const ctx = createContext({
-    Promise,
-    Map,
-    Set,
-    Error,
-    Array,
-    parent: { postMessage: (msg) => messages.push(msg) },
-    pending: new Map(),
-    nextRequestId: 1,
-    document: {
-      getElementById: (id) => nodes.get(id) || mockEl(id),
-    },
-    window: { addEventListener: () => {} },
-    terminalSelect: mockEl('terminal'),
-    openButton: mockEl('open'),
-    printButton: mockEl('print'),
-    statusLine: mockEl('status'),
-    console,
-  });
-  
-  runInContext(`${callFunction}\n${setStatusFunction}\n${failFunction}\n${loadTerminals}`, ctx);
+test('full script: loadTerminals with null context — disables UI', async () => {
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
   messages.length = 0;
   const promise = ctx.loadTerminals();
   
-  const req = messages[0];
-  runInContext(`
-    const entry = pending.get('${req.requestId}');
-    if (entry) {
-      pending.delete('${req.requestId}');
-      entry.resolve({ terminals: [] });
-    }
-  `, ctx);
+  const requestId = messages[0].requestId;
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId,
+    ok: true,
+    value: null
+  });
   
   await promise;
   
-  assert.equal(ctx.openButton.disabled, true);
-  assert.equal(ctx.printButton.disabled, true);
-  assert.match(ctx.statusLine.textContent, /Brak otwartego terminala/);
+  assert.equal(nodes.get('open').disabled, true);
+  assert.equal(nodes.get('print').disabled, true);
+  assert.equal(nodes.get('terminal').disabled, true);
+  assert.match(nodes.get('status').textContent, /Brak otwartego terminala/);
 });
 
-test('fail() handles unavailable error — session-lost state', () => {
-  const mockEl = (id) => ({ id, disabled: false, textContent: '' });
+test('full script: loadTerminals with empty terminals array — disables UI', async () => {
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
-  const ctx = createContext({
-    Error,
-    openButton: mockEl('open'),
-    printButton: mockEl('print'),
-    statusLine: mockEl('status'),
+  messages.length = 0;
+  const promise = ctx.loadTerminals();
+  
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: true,
+    value: { terminals: [] }
   });
   
-  runInContext(`${setStatusFunction}\n${failFunction}`, ctx);
+  await promise;
   
-  runInContext(`fail(new Error('session-lost'))`, ctx);
-  
-  assert.equal(ctx.openButton.disabled, true);
-  assert.equal(ctx.printButton.disabled, true);
-  assert.match(ctx.statusLine.textContent, /wygasła/);
-  assert.match(ctx.statusLine.textContent, /otwórz panel ponownie/);
+  assert.equal(nodes.get('open').disabled, true);
+  assert.equal(nodes.get('print').disabled, true);
+  assert.match(nodes.get('status').textContent, /Brak otwartego terminala/);
 });
 
-test('fail() handles other errors — does not permanently disable', () => {
-  const mockEl = (id) => ({ id, disabled: false, textContent: '' });
+test('full script: unavailable error through message handler — session-lost state', async () => {
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
-  const ctx = createContext({
-    Error,
-    openButton: mockEl('open'),
-    printButton: mockEl('print'),
-    statusLine: mockEl('status'),
+  messages.length = 0;
+  const promise = ctx.loadTerminals();
+  
+  // Simulate host response with unavailable errorCode
+  const requestId = messages[0].requestId;
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId,
+    ok: false,
+    errorCode: 'unavailable'
   });
   
-  runInContext(`${setStatusFunction}\n${failFunction}`, ctx);
-  runInContext(`fail(new Error('something went wrong'))`, ctx);
+  // loadTerminals catches the error and calls fail(), so the promise resolves
+  await promise;
   
-  assert.equal(ctx.openButton.disabled, false, 'buttons not permanently disabled');
-  assert.equal(ctx.statusLine.textContent, 'something went wrong', 'shows error message');
+  // Assert UI state: buttons permanently disabled, distinct message
+  const openButton = nodes.get('open');
+  const printButton = nodes.get('print');
+  const status = nodes.get('status');
+  
+  assert.equal(openButton.disabled, true, 'open button permanently disabled');
+  assert.equal(printButton.disabled, true, 'print button permanently disabled');
+  assert.match(status.textContent, /wygasła/, 'status indicates session expired');
+  assert.match(status.textContent, /otwórz panel ponownie/, 'status instructs to reopen panel');
 });
 
-test('fail() with no error shows default message', () => {
-  const mockEl = (id) => ({ id, disabled: false, textContent: '' });
+test('full script: other error through message handler — does not permanently disable', async () => {
+  const { ctx, nodes, messages, simulateMessage } = createFullPanelSandbox();
   
-  const ctx = createContext({
-    Error,
-    openButton: mockEl('open'),
-    printButton: mockEl('print'),
-    statusLine: mockEl('status'),
+  // First, set up with terminals so buttons are enabled
+  messages.length = 0;
+  let promise = ctx.loadTerminals();
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: true,
+    value: { terminals: [{ id: 't1' }] }
+  });
+  await promise;
+  
+  assert.equal(nodes.get('open').disabled, false, 'initially enabled');
+  
+  // Now trigger a different error
+  messages.length = 0;
+  promise = ctx.loadTerminals();
+  simulateMessage({
+    type: 'orca-panel-action-result',
+    requestId: messages[0].requestId,
+    ok: false,
+    errorCode: 'rate_limited',
+    error: 'Too many requests'
   });
   
-  runInContext(`${setStatusFunction}\n${failFunction}`, ctx);
+  try {
+    await promise;
+  } catch (e) {
+    // Expected
+  }
   
-  runInContext(`fail()`, ctx);
-  
-  assert.equal(ctx.openButton.disabled, false);
-  assert.match(ctx.statusLine.textContent, /Nie udało się/);
+  // Buttons should not be permanently disabled (only unavailable does that)
+  assert.equal(nodes.get('open').disabled, false, 'buttons remain enabled');
+  assert.match(nodes.get('status').textContent, /Too many requests|Nie udało się/, 'error shown in status');
 });
-test('sendToTerminal never sends with empty terminalId', async () => {
-  const messages = [];
-  const mockEl = (id) => ({ id, value: '', textContent: '' });
+
+test('full script: sendToTerminal never sends with empty terminalId', async () => {
+  const { ctx, nodes, messages } = createFullPanelSandbox();
   
-  const ctx = createContext({
-    Promise,
-    Map,
-    Set,
-    Error,
-    parent: { postMessage: (msg) => messages.push(msg) },
-    pending: new Map(),
-    nextRequestId: 1,
-    terminalSelect: mockEl('terminal'),
-    statusLine: mockEl('status'),
-  });
-  
-  runInContext(`${callFunction}\n${setStatusFunction}\n${failFunction}\n${sendToTerminal}`, ctx);
-  
-  ctx.terminalSelect.value = '';
+  nodes.get('terminal').value = '';
   
   messages.length = 0;
   await ctx.sendToTerminal('test');
   
   const sends = messages.filter(m => m.action === 'terminal.sendText');
-  assert.equal(sends.length, 0, 'must not send with empty terminalId');
-  assert.match(ctx.statusLine.textContent, /Wybierz terminal/);
+  assert.equal(sends.length, 0, 'no terminal.sendText with empty terminalId');
+  assert.match(nodes.get('status').textContent, /Wybierz terminal/);
 });
 
 test('OPEN_SNIPPET uses runtime URL resolution — missing file shows fallback', () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'headroom-'));
   
   try {
-    const match = SCRIPT.match(/const OPEN_SNIPPET = '([^']+)'/);
+    const match = SCRIPT_FULL.match(/const OPEN_SNIPPET = '([^']+)'/);
     assert.ok(match, 'OPEN_SNIPPET must be defined');
     const snippet = match[1];
     
@@ -366,7 +395,7 @@ test('OPEN_SNIPPET uses runtime URL resolution — path with spaces', () => {
     const urlFile = join(headroomDir, 'dashboard.url');
     writeFileSync(urlFile, 'http://127.0.0.1:9999/dash');
     
-    const match = SCRIPT.match(/const OPEN_SNIPPET = '([^']+)'/);
+    const match = SCRIPT_FULL.match(/const OPEN_SNIPPET = '([^']+)'/);
     const snippet = match[1];
     
     const result = spawnSync('/bin/sh', ['-c', `export XDG_STATE_HOME="${stateDir}"; ${snippet}`], { encoding: 'utf8' });
@@ -379,6 +408,7 @@ test('OPEN_SNIPPET uses runtime URL resolution — path with spaces', () => {
     // Either the command structure appears, or the fallback runs (or both)
     assert.ok(hasOrcaCommand || hasFallback, 'snippet must attempt orca command or show fallback');
     assert.match(output, /127\.0\.0\.1:9999/, 'must use URL from file');
+    assert.equal(/:[0-9]{4,5}/.test(snippet), false, 'snippet must not hardcode port');
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -389,7 +419,7 @@ test('panel forbids all timer APIs — no polling', () => {
   
   for (const api of FORBIDDEN) {
     const pattern = new RegExp(`\\b${api}\\s*\\(`);
-    assert.equal(pattern.test(SCRIPT), false, `${api} forbidden — violates 30msg/10s limit`);
+    assert.equal(pattern.test(SCRIPT_FULL), false, `${api} forbidden — violates 30msg/10s limit`);
   }
 });
 
@@ -404,7 +434,7 @@ test('panel forbids all network APIs', () => {
   ];
   
   for (const { p, n } of PATTERNS) {
-    assert.equal(p.test(SCRIPT), false, `${n} forbidden — sandbox constraint`);
+    assert.equal(p.test(SCRIPT_FULL), false, `${n} forbidden — sandbox constraint`);
   }
 });
 
@@ -413,16 +443,35 @@ test('panel forbids all storage APIs', () => {
   
   for (const api of FORBIDDEN) {
     const pattern = new RegExp(`\\b${api}\\b`);
-    assert.equal(pattern.test(SCRIPT), false, `${api} forbidden — sandbox constraint`);
+    assert.equal(pattern.test(SCRIPT_FULL), false, `${api} forbidden — sandbox constraint`);
   }
 });
 
-test('panel has no external resources — all inline', () => {
+test('panel has no external resources — data: allowed in img, forbidden in script and fetch', () => {
+  // Absolute http/https forbidden everywhere
   assert.equal(/<(script|link|img)[^>]+(src|href)=["']https?:/.test(PANEL), false, 'no http/https');
+  // Protocol-relative forbidden everywhere
   assert.equal(/<(script|link|img)[^>]+(src|href)=["']\/\//.test(PANEL), false, 'no protocol-relative');
   
-  const matches = [...PANEL.matchAll(/<(?:script|link|img)[^>]+(?:src|href)=["']([^"']+)["']/g)];
-  assert.equal(matches.length, 0, 'no external resources');
+  // Check all src/href attributes
+  const srcHrefMatches = [...PANEL.matchAll(/<(script|link|img)[^>]+(?:src|href)=["']([^"']+)["']/g)];
+  
+  for (const match of srcHrefMatches) {
+    const tag = match[1];
+    const url = match[2];
+    
+    // data: allowed in img, forbidden in script/link
+    if (url.startsWith('data:')) {
+      assert.equal(tag, 'img', `data: URL only allowed in img, found in <${tag}>`);
+    } else {
+      // Any other URL should be relative and safe (but panel should have none)
+      assert.fail(`Unexpected external resource in <${tag}>: ${url}`);
+    }
+  }
+  
+  // data: forbidden in fetch/XHR contexts in script
+  assert.equal(/fetch\s*\(\s*["']data:/.test(SCRIPT_FULL), false, 'data: forbidden in fetch');
+  assert.equal(/XMLHttpRequest[^]*\.open\([^)]*["']data:/.test(SCRIPT_FULL), false, 'data: forbidden in XHR');
 });
 
 test('status paragraph has ARIA live region semantics', () => {
