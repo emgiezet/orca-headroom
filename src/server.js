@@ -15,6 +15,14 @@ export function createToken() {
   return randomBytes(16).toString('hex');
 }
 
+// Test-only: track suppressed writes to closed responses
+export const __test = {
+  suppressedErrorSends: 0,
+  resetCounters() {
+    this.suppressedErrorSends = 0;
+  },
+};
+
 export function createDashboardServer({ token, dashboardDir, getSnapshot, host = '127.0.0.1', port = 0 }) {
   if (host !== '127.0.0.1') throw new Error('dashboard server must bind 127.0.0.1 exclusively');
   const prefix = `/d/${token}`;
@@ -43,6 +51,8 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
   };
 
   const openStream = async (req, res) => {
+    // Reject immediately if server is shutting down
+    if (closing) return send(res, 503, 'text/plain; charset=utf-8', 'server closing');
     if (reserved.size >= MAX_SSE_CLIENTS) return send(res, 503, 'text/plain; charset=utf-8', 'too many dashboard clients');
     
     // Reserve slot and attach cleanup BEFORE awaiting snapshot
@@ -71,6 +81,7 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
       if (!requestClosed) {
         return send(res, 500, 'text/plain; charset=utf-8', 'snapshot error');
       }
+      __test.suppressedErrorSends++;  // Track suppressed writes for testing
       return; // Already closed, don't write
     }
 
@@ -109,6 +120,7 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
         server.listen(port, host, () => {
           server.removeListener('error', reject);
           boundPort = server.address().port;
+          closing = false;  // Reset shutdown state on successful listen
           resolve({ port: boundPort, url: `http://${host}:${boundPort}${prefix}/` });
         });
       });

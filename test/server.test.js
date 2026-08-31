@@ -1,12 +1,11 @@
-// test/server.test.js
 import assert from 'node:assert/strict';
-import { readFileSync, symlinkSync, unlinkSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { buildProxyView, mergeSnapshot } from '../src/sources.js';
-import { createDashboardServer, createToken, MAX_SSE_CLIENTS } from '../src/server.js';
+import { createDashboardServer, createToken, MAX_SSE_CLIENTS, __test } from '../src/server.js';
 
 const PROXY = JSON.parse(readFileSync(new URL('./fixtures/proxy_savings.json', import.meta.url), 'utf8'));
 const SNAPSHOT = mergeSnapshot({ proxy: buildProxyView(PROXY), events: [], now: 0 });
@@ -265,14 +264,10 @@ test('nieserializowalny snapshot zwraca 500 i zwalnia slot', async () => {
 });
 
 test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
+  __test.resetCounters();
   const token = createToken();
   let rejectSnapshot;
   const snapshotPromise = new Promise((resolve, reject) => { rejectSnapshot = reject; });
-  
-  // Install unhandledRejection handler to catch write-after-close errors
-  const rejections = [];
-  const rejectionHandler = (reason) => rejections.push(reason);
-  process.on('unhandledRejection', rejectionHandler);
   
   const server = createDashboardServer({
     token,
@@ -283,24 +278,43 @@ test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
     },
   });
   const { port } = await server.listen();
+  
   try {
     // Start stream request
     const controller = new AbortController();
     const requestPromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`, { signal: controller.signal }).catch(() => {});
+    
+    // Wait for reservation
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(server.clientCount(), 1);
-    // Abort request first, THEN reject snapshot after abort has propagated
+    
+    // Abort request first
     controller.abort();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    
+    // Wait for close handler to run (observable via clientCount)
+    await new Promise((resolve) => {
+      const checkCleanup = () => {
+        if (server.clientCount() === 0) {
+          resolve();
+        } else {
+          setTimeout(checkCleanup, 10);
+        }
+      };
+      checkCleanup();
+    });
+    
+    // THEN reject snapshot
     rejectSnapshot(new Error('snapshot failed'));
     await requestPromise;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    // Slot should be freed, no error thrown
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    
+    // Slot should be freed
     assert.equal(server.clientCount(), 0);
-    // No unhandled rejections (write-after-close would appear here)
-    assert.equal(rejections.length, 0, `unexpected rejections: ${rejections.map(r => r.message).join(', ')}`);
+    
+    // The guard should have suppressed exactly one error send
+    // (Without the guard, send() would be called on a closed response)
+    assert.equal(__test.suppressedErrorSends, 1, 'should suppress error send to closed response');
   } finally {
-    process.removeListener('unhandledRejection', rejectionHandler);
     await server.close();
   }
 });
@@ -391,4 +405,83 @@ test('close() kończy reserved response zamiast czekać', async () => {
 
   // Clean up by resolving snapshot
   resolveSnapshot(SNAPSHOT);
+});
+
+test('listen() po close() resetuje stan shutdown i serwer działa normalnie', async () => {
+  const token = createToken();
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => SNAPSHOT,
+  });
+
+  // First listen/close cycle
+  const { port: port1 } = await server.listen();
+  await server.close();
+  assert.equal(server.clientCount(), 0);
+
+  // Second listen
+  const { port: port2 } = await server.listen();
+
+  // Stream should connect normally
+  const response = await fetch(`http://127.0.0.1:${port2}/d/${token}/api/stream`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
+  assert.equal(server.clientCount(), 1);
+
+  // Verify initial frame is received
+  const reader = response.body.getReader();
+  const first = new TextDecoder().decode((await reader.read()).value);
+  assert.match(first, /^data: /m);
+  assert.match(first, /3575592/);
+
+  await reader.cancel();
+  await server.close();
+});
+
+test('żądanie podczas closing jest odrzucane bez leaku rezerwacji', async () => {
+  const token = createToken();
+  let resolveSnapshot1;
+  let resolveSnapshot2;
+  let callCount = 0;
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      callCount++;
+      if (callCount === 1) {
+        await new Promise((resolve) => { resolveSnapshot1 = resolve; });
+      } else {
+        await new Promise((resolve) => { resolveSnapshot2 = resolve; });
+      }
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+
+  // Start first stream (will be pending during close)
+  const firstStream = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(server.clientCount(), 1);
+
+  // Start second stream (will also be pending)
+  const secondStream = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(server.clientCount(), 2);
+
+  // Start closing (sets closing flag but doesn't complete yet because streams are pending)
+  const closePromise = server.close();
+
+  // Resolve first snapshot - should be rejected by closing guard
+  resolveSnapshot1(SNAPSHOT);
+  
+  // Resolve second snapshot - should also be rejected by closing guard  
+  resolveSnapshot2(SNAPSHOT);
+
+  // Wait for close to complete
+  await closePromise;
+  await Promise.all([firstStream, secondStream]);
+
+  // All slots freed (neither request should have been promoted to clients)
+  assert.equal(server.clientCount(), 0);
 });
