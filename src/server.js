@@ -21,6 +21,7 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
   const reserved = new Set();  // All slots (pending + committed)
   const clients = new Set();   // Only broadcast-ready (committed SSE streams)
   let boundPort = null;
+  let closing = false;         // Set when shutdown starts
 
   const send = (res, status, type, body) => {
     res.writeHead(status, { 'content-type': type });
@@ -73,9 +74,9 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
       return; // Already closed, don't write
     }
 
-    // Check if request closed while awaiting snapshot
-    if (requestClosed) {
-      return; // Already cleaned up by close handler
+    // Check if request closed while awaiting snapshot OR if server is shutting down
+    if (requestClosed || closing) {
+      return; // Already cleaned up by close handler or shutdown
     }
 
     res.writeHead(200, {
@@ -113,7 +114,15 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
       });
     },
     close() {
-      for (const client of clients) client.end();
+      closing = true;
+      // End all reserved responses (both committed and uncommitted)
+      for (const res of reserved) {
+        try {
+          if (!res.writableEnded) res.end();
+        } catch {
+          // Ignore write errors on already-closed sockets
+        }
+      }
       clients.clear();
       reserved.clear();
       return new Promise((resolve) => server.close(() => resolve()));

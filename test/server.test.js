@@ -268,6 +268,12 @@ test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
   const token = createToken();
   let rejectSnapshot;
   const snapshotPromise = new Promise((resolve, reject) => { rejectSnapshot = reject; });
+  
+  // Install unhandledRejection handler to catch write-after-close errors
+  const rejections = [];
+  const rejectionHandler = (reason) => rejections.push(reason);
+  process.on('unhandledRejection', rejectionHandler);
+  
   const server = createDashboardServer({
     token,
     dashboardDir: DASHBOARD_DIR,
@@ -283,15 +289,106 @@ test('abort podczas pending snapshot który rejectuje nie rzuca', async () => {
     const requestPromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`, { signal: controller.signal }).catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(server.clientCount(), 1);
-    // Abort request
+    // Abort request first, THEN reject snapshot after abort has propagated
     controller.abort();
-    // Reject snapshot
+    await new Promise((resolve) => setTimeout(resolve, 50));
     rejectSnapshot(new Error('snapshot failed'));
     await requestPromise;
     await new Promise((resolve) => setTimeout(resolve, 100));
     // Slot should be freed, no error thrown
     assert.equal(server.clientCount(), 0);
+    // No unhandled rejections (write-after-close would appear here)
+    assert.equal(rejections.length, 0, `unexpected rejections: ${rejections.map(r => r.message).join(', ')}`);
   } finally {
+    process.removeListener('unhandledRejection', rejectionHandler);
     await server.close();
   }
+});
+
+test('close() podczas pending snapshot kończy rezerwację i resolves promptnie', async () => {
+  const token = createToken();
+  let resolveSnapshot;
+  const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      await snapshotPromise;
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+
+  // Start stream request with delayed snapshot
+  const streamPromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(server.clientCount(), 1, 'slot should be reserved');
+
+  // Call close() while snapshot is pending
+  const closeStart = Date.now();
+  const closePromise = server.close();
+
+  // Resolve snapshot after close() has started
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  resolveSnapshot(SNAPSHOT);
+
+  // close() should resolve promptly (within 500ms), not wait indefinitely
+  await Promise.race([
+    closePromise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('close() timed out')), 500)),
+  ]);
+  const closeTime = Date.now() - closeStart;
+  assert.ok(closeTime < 500, `close() should resolve promptly, took ${closeTime}ms`);
+  assert.equal(server.clientCount(), 0, 'all slots should be freed');
+
+  // Client should not receive a frame written after shutdown
+  const response = await streamPromise;
+  const reader = response.body.getReader();
+  const { value, done } = await reader.read();
+  // Response should be ended immediately (either no data or connection closed)
+  assert.ok(done || value.length === 0, 'client should not receive post-shutdown frame');
+});
+
+test('close() kończy reserved response zamiast czekać', async () => {
+  const token = createToken();
+  let resolveSnapshot;
+  const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      await snapshotPromise;
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+
+  // Start stream request
+  const streamPromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(server.clientCount(), 1);
+
+  // Close server while request is reserved but not committed
+  const closePromise = server.close();
+
+  // Client read should terminate rather than hang
+  const readPromise = (async () => {
+    const response = await streamPromise;
+    const reader = response.body.getReader();
+    const result = await reader.read();
+    return result.done;
+  })();
+
+  // Both close() and client read should complete within 500ms
+  await Promise.race([
+    Promise.all([closePromise, readPromise]),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('operations timed out')), 500)),
+  ]);
+
+  const clientReadDone = await readPromise;
+  assert.ok(clientReadDone, 'client read should terminate, not hang');
+  assert.equal(server.clientCount(), 0);
+
+  // Clean up by resolving snapshot
+  resolveSnapshot(SNAPSHOT);
 });
