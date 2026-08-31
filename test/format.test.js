@@ -44,16 +44,27 @@ test('podsumowanie mieści się w limitach notyfikacji i nie miesza cache z komp
   assert.notEqual(compressionLine, cacheLine, 'kompresja i cache muszą być w osobnych liniach');
   assert.ok(!/cache/i.test(title), 'tytuł nie może zawierać słowa cache');
   assert.ok(!/\$/.test(title), 'tytuł nie może zawierać kwot w dolarach');
+  assert.ok(!/376/.test(title), 'tytuł nie może zawierać kwoty oszczędności cache (376.01)');
 });
 
 test('podsumowanie z null headline nie udaje zer', () => {
-  const nullHeadlineProxy = mergeSnapshot({ proxy: null, events: [], now: 1 });
+  // Proxy mode with null tokensRemoved — producer emits this when lifetime.tokens_saved is unknown
+  const proxyWithNullTokens = buildProxyView({
+    schema_version: 5,
+    lifetime: { total_input_tokens: 10 },
+    by_model: {},
+  });
+  const nullHeadlineProxy = mergeSnapshot({ proxy: proxyWithNullTokens, events: [], now: 1 });
+  assert.equal(nullHeadlineProxy.mode, 'proxy', 'test musi używać proxy mode');
   assert.equal(nullHeadlineProxy.headline.tokensRemoved, null);
-  assert.equal(nullHeadlineProxy.headline.inputTokens, null);
   const { title: titleProxy, body: bodyProxy } = formatSummary(nullHeadlineProxy);
-  assert.ok(!/\b0 tokenów\b/.test(titleProxy), 'tytuł nie może udawać zera dla null headline');
-  assert.ok(!/\b0 tokenów\b/.test(bodyProxy), 'body nie może udawać zera dla null headline');
-  const nullHeadlineMissing = { mode: 'missing', headline: { tokensRemoved: null, inputTokens: null, percent: null, liveTokens: 0, liveEvents: 0 }, compressionUsd: null, cache: null, session: null, warnings: [], schemaVersion: 5, models: {}, clients: {}, history: [], lastActivityMs: null, fileMtimeMs: null, generatedAt: 1 };
+  assert.ok(!/\b0 tokenów\b/.test(titleProxy), 'tytuł nie może udawać zera dla null headline w proxy mode');
+  assert.ok(!/\b0 tokenów\b/.test(bodyProxy), 'body nie może udawać zera dla null headline w proxy mode');
+  assert.match(titleProxy, /brak danych o usuniętych tokenach/, 'tytuł musi komunikować brak danych');
+
+  // Missing mode should also handle null headline gracefully
+  const nullHeadlineMissing = mergeSnapshot({ proxy: null, events: [], now: 1 });
+  assert.equal(nullHeadlineMissing.mode, 'missing');
   const { title: titleMissing, body: bodyMissing } = formatSummary(nullHeadlineMissing);
   assert.ok(!/\b0 tokenów\b/.test(titleMissing), 'missing mode nie może udawać zera');
   assert.ok(!/\b0 tokenów\b/.test(bodyMissing), 'missing mode nie może udawać zera');
@@ -67,18 +78,37 @@ test('podsumowanie bez danych mówi wprost, że danych nie ma', () => {
 });
 
 test('clamp nie pozostawia niepełnych surrogate pairs', () => {
-  const longError = 'x'.repeat(980) + '🎉'.repeat(20);
-  const { body } = formatStatus({
+  // Case 1: astral pair straddles the cut — high surrogate at index 998
+  // The formatStatus prefix (without error) is 185 chars ending with "Ostatni błąd: "
+  // We want emoji at index 998, and total length > 1000 to trigger truncation
+  // Need 998 - 185 = 813 padding chars, then emoji (2 chars), then extra content
+  const errorWithAstralAtCut = 'x'.repeat(813) + '🎉' + 'y'.repeat(10);
+  const { body: body1 } = formatStatus({
     snapshot: SNAPSHOT,
-    url: 'http://localhost',
+    url: 'http://localhost:1234',
     port: 1234,
     cliPath: '/usr/bin/orca',
-    lastError: longError,
+    lastError: errorWithAstralAtCut,
     now: Date.parse('2026-08-31T10:50:00Z'),
   });
-  assert.equal(body.length, 1000, 'body powinno być obcięte do 1000');
-  assert.ok(body.isWellFormed(), 'body musi być poprawnym UTF-16 (brak niepełnych surrogate pairs)');
-  assert.ok(body.endsWith('…'), 'obcięty tekst musi kończyć się ellipsis');
+  assert.ok(body1.isWellFormed(), 'body musi być poprawnym UTF-16 gdy para astral jest na granicy cięcia');
+  assert.equal(body1.length, 999, 'body powinno być 999 znaków gdy para wymaga back-off (997 content + ellipsis)');
+  assert.ok(body1.endsWith('…'), 'obcięty tekst musi kończyć się ellipsis');
+
+  // Case 2: astral pair starts at first excluded code unit (index 999) — should NOT back off
+  // Want emoji at 999, plus extra to trigger truncation
+  const errorWithAstralAfterCut = 'x'.repeat(814) + '🎉' + 'y'.repeat(10);
+  const { body: body2 } = formatStatus({
+    snapshot: SNAPSHOT,
+    url: 'http://localhost:1234',
+    port: 1234,
+    cliPath: '/usr/bin/orca',
+    lastError: errorWithAstralAfterCut,
+    now: Date.parse('2026-08-31T10:50:00Z'),
+  });
+  assert.ok(body2.isWellFormed(), 'body musi być poprawnym UTF-16 gdy para astral jest za granicą');
+  assert.equal(body2.length, 1000, 'body powinno być 1000 znaków gdy para zaczyna się za granicą (999 content + ellipsis, no back-off)');
+  assert.ok(body2.endsWith('…'), 'obcięty tekst musi kończyć się ellipsis');
 });
 
 test('sesja z tokensSaved ale bez startedAt nie pokazuje "od —"', () => {

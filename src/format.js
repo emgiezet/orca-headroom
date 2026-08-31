@@ -26,7 +26,7 @@ function clamp(text, max) {
   if (text.length <= max) return text;
   let cutIndex = max - 1;
   // Back off if we would split a surrogate pair
-  const charCode = text.charCodeAt(cutIndex);
+  const charCode = text.charCodeAt(cutIndex - 1);
   if (charCode >= 0xD800 && charCode <= 0xDBFF) cutIndex--;
   return `${text.slice(0, cutIndex)}…`;
 }
