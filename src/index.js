@@ -67,7 +67,7 @@ export default async function activate(context) {
       throw new Error(`storage value exceeds ${MAX_STORAGE_BYTES} bytes: ${bytes}`);
     }
     return hostCall('storage.set', { key, value }).catch((error) => {
-      log(`storage.set ${key} failed: ${error.message}`);
+      logError(`storage.set ${key} failed: ${error.message}`);
       throw error;
     });
   };
@@ -164,7 +164,7 @@ export default async function activate(context) {
         log(`dashboard listening on ephemeral port ${dashboardUrl}`);
       } catch (retryError) {
         lastError = `retry on ephemeral port failed: ${retryError.message}`;
-        log(lastError);
+        logError(lastError);
         bound = null;
         // Invalidate stale lastPort since both attempts failed
         await writeStorage(STORAGE_LAST_PORT, null).catch(() => {});
@@ -197,7 +197,7 @@ export default async function activate(context) {
       activeServer.broadcast(snapshot);
     } catch (error) {
       lastError = error.message;
-      log(`refresh failed: ${error.message}`);
+      logError(`refresh failed: ${error.message}`);
     }
   };
 
@@ -212,7 +212,7 @@ export default async function activate(context) {
 
   const keepalive = startKeepalive({ hostCall, seconds: settings.keepaliveSeconds, log });
 
-  const notify = (payload) => hostCall('notifications.show', payload).catch((error) => log(`notification failed: ${error.message}`));
+  const notify = (payload) => hostCall('notifications.show', payload).catch((error) => logError(`notification failed: ${error.message}`));
 
   // Emit exactly ONE activation notification when data is missing
   if (snapshot?.mode === 'missing' && !hasShownActivationNotification) {
@@ -301,7 +301,7 @@ export default async function activate(context) {
     worktrees[worktreeId] = path;
     const evicted = evictWorktreesIfNeeded(worktrees);
     await writeStorage(STORAGE_WORKTREES, evicted).catch((error) => {
-      log(`worktree.created storage failed: ${error.message}`);
+      logError(`worktree.created storage failed: ${error.message}`);
     });
   });
 
@@ -313,7 +313,7 @@ export default async function activate(context) {
     const worktrees = validateWorktrees(stored);
     delete worktrees[worktreeId];
     await writeStorage(STORAGE_WORKTREES, worktrees).catch((error) => {
-      log(`worktree.removed storage failed: ${error.message}`);
+      logError(`worktree.removed storage failed: ${error.message}`);
     });
   });
 
