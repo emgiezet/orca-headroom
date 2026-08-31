@@ -131,3 +131,81 @@ test('błąd getSnapshot zamyka stream SSE i nie liczy klienta', async () => {
     await server.close();
   }
 });
+
+test('współbieżne żądania SSE nie przekraczają limitu', async () => {
+  const token = createToken();
+  let resolveSnapshot;
+  const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      await snapshotPromise;
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+  try {
+    // Fire MAX_SSE_CLIENTS + 2 concurrent requests
+    const requests = [];
+    for (let i = 0; i < MAX_SSE_CLIENTS + 2; i += 1) {
+      requests.push(fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`).catch(() => ({ status: 'failed' })));
+    }
+    // Allow requests to start processing
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Check no more than MAX_SSE_CLIENTS are counted
+    assert.equal(server.clientCount(), MAX_SSE_CLIENTS);
+    // Resolve snapshot to let requests complete
+    resolveSnapshot();
+    const responses = await Promise.all(requests);
+    const statuses = responses.map((r) => r.status);
+    const accepted = statuses.filter((s) => s === 200).length;
+    const rejected = statuses.filter((s) => s === 503).length;
+    assert.equal(accepted, MAX_SSE_CLIENTS);
+    assert.equal(rejected, 2);
+    // Cleanup accepted streams
+    await Promise.all(responses.filter((r) => r.status === 200).map((r) => r.body.cancel()));
+    // Wait for cleanup to complete
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } finally {
+    await server.close();
+  }
+});
+
+test('żądanie zamknięte przed getSnapshot zwalnia slot', async () => {
+  const token = createToken();
+  let resolveSnapshot;
+  const snapshotPromise = new Promise((resolve) => { resolveSnapshot = resolve; });
+  const server = createDashboardServer({
+    token,
+    dashboardDir: DASHBOARD_DIR,
+    getSnapshot: async () => {
+      await snapshotPromise;
+      return SNAPSHOT;
+    },
+  });
+  const { port } = await server.listen();
+  try {
+    // Start stream request
+    const controller = new AbortController();
+    const requestPromise = fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`, { signal: controller.signal }).catch(() => {});
+    // Allow request to start processing and reserve slot
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(server.clientCount(), 1);
+    // Abort request before snapshot resolves
+    controller.abort();
+    // Resolve snapshot to unblock handler
+    resolveSnapshot();
+    await requestPromise;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Slot should be freed
+    assert.equal(server.clientCount(), 0);
+    // Fresh stream should connect
+    const response = await fetch(`http://127.0.0.1:${port}/d/${token}/api/stream`);
+    assert.equal(response.status, 200);
+    await response.body.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    await server.close();
+  }
+});

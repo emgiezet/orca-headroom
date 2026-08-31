@@ -42,19 +42,40 @@ export function createDashboardServer({ token, dashboardDir, getSnapshot, host =
 
   const openStream = async (req, res) => {
     if (clients.size >= MAX_SSE_CLIENTS) return send(res, 503, 'text/plain; charset=utf-8', 'too many dashboard clients');
+    
+    // Reserve slot and attach cleanup BEFORE awaiting snapshot
+    clients.add(res);
+    let cleanedUp = false;
+    let requestClosed = false;
+    const cleanup = () => {
+      if (!cleanedUp) {
+        clients.delete(res);
+        cleanedUp = true;
+      }
+    };
+    req.on('close', () => {
+      requestClosed = true;
+      cleanup();
+    });
+
     let snapshot;
     try {
       snapshot = await getSnapshot();
     } catch (err) {
+      cleanup();
       return send(res, 500, 'text/plain; charset=utf-8', 'snapshot error');
     }
+
+    // Check if request closed while awaiting snapshot
+    if (requestClosed) {
+      return; // Already cleaned up by close handler
+    }
+
     const frame = `data: ${JSON.stringify(snapshot)}\n\n`;
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       connection: 'keep-alive',
     });
-    clients.add(res);
-    req.on('close', () => clients.delete(res));
     res.write(frame);
   };
 
